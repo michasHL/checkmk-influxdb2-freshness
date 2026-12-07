@@ -113,7 +113,7 @@ Checkmk passes the token to the special agent as a password store reference (`--
    The plugin runs as root and sends the token to the URL in the config. It therefore refuses a config file, token file or CLI profile that is not owned by root, that group or others can write, or that is not a regular file. It also refuses a token file that every user can read.
 4. Run a service discovery on the host.
 
-If the host already has a working `influx` CLI setup, you can leave out `url`, `org` and the token. The plugin then reads the active profile from `/root/.influxdbv2/configs`. If you set `url` but no token, the URL must point to the same server as the profile (same scheme, host and port), because the profile token belongs to that server. See [`examples/influxdb2_freshness-cli-profile.json`](examples/influxdb2_freshness-cli-profile.json).
+If the host already has a working `influx` CLI setup, you can leave out `url`, `org` and the token. The plugin then reads the active profile from `/root/.influxdbv2/configs`. If you set `url` but no token, the URL must point to the same server as the profile (same scheme, host and port; `localhost`, `127.0.0.1` and `::1` count as the same host), because the profile token belongs to that server. See [`examples/influxdb2_freshness-cli-profile.json`](examples/influxdb2_freshness-cli-profile.json).
 
 Without a config file the plugin prints nothing.
 

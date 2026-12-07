@@ -159,6 +159,18 @@ def test_cli_profile_token_stays_with_its_server(tmp_path, plugin) -> None:
         assert call["token"] == "cli-token"
 
 
+def test_cli_profile_token_accepts_other_loopback_names(tmp_path, plugin) -> None:
+    configs = _secret(
+        tmp_path / "configs",
+        '[main]\n  url = "http://localhost:8086"\n  token = "cli-token"\n  org = "o"\n',
+    )
+    plugin.collect = lambda **kwargs: [kwargs]
+    base = {"influx_configs_path": str(configs), "checks": CHECKS}
+    for url in ("http://127.0.0.1:8086", "http://[::1]:8086"):
+        (call,) = plugin.records_from_config({**base, "url": url}, tmp_path / "c")
+        assert call["token"] == "cli-token"
+
+
 def test_invalid_json_config(tmp_path) -> None:
     _secret(tmp_path / "influxdb2_freshness.json", "{oops")
     records = _run_plugin(tmp_path)

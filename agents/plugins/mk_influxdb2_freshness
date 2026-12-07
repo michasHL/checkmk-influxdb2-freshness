@@ -486,7 +486,9 @@ def _origin(url: str) -> tuple[str, str, int | None]:
         port = parts.port or {"http": 80, "https": 443}.get(scheme)
     except ValueError:
         port = None
-    return scheme, (parts.hostname or "").lower(), port
+    host = (parts.hostname or "").lower()
+    # Loopback names all reach this host; only root can remap "localhost".
+    return scheme, "localhost" if host in ("localhost", "127.0.0.1", "::1") else host, port
 
 
 def parse_influx_cli_configs(path: pathlib.Path) -> dict[str, str]:
