@@ -7,9 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.0.1] - 2026-12-07
+## [1.0.0] - 2026-12-07
 
-First public release. The package was used privately as version 1.0.0 before and was never published. Services keep their names, so existing installations keep their history.
+First public release. An unpublished private build used the same name and version; this release replaces it. Run `mkp remove influxdb2_freshness 1.0.0` before adding this one. Services keep their names, so existing installations keep their history.
 
 ### Added
 - `item_prefix` check option. It replaces the bucket name in the service name, so two checks on the same bucket can produce different services.
@@ -47,5 +47,5 @@ First public release. The package was used privately as version 1.0.0 before and
 - Timestamps with 1 to 9 fraction digits parse on Python 3.8 to 3.10.
 - Responses larger than 16 MiB are rejected.
 
-[Unreleased]: https://github.com/michasHL/checkmk-influxdb2-freshness/compare/v0.0.1...HEAD
-[0.0.1]: https://github.com/michasHL/checkmk-influxdb2-freshness/releases/tag/v0.0.1
+[Unreleased]: https://github.com/michasHL/checkmk-influxdb2-freshness/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/michasHL/checkmk-influxdb2-freshness/releases/tag/v1.0.0

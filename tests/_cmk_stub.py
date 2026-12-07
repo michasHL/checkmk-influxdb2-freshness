@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Michael Kranz <michasHL> - License: GNU General Public License v2
 """Lightweight Checkmk API test shims used only when Checkmk is not installed."""
 
 from __future__ import annotations

@@ -54,8 +54,8 @@ Download `influxdb2_freshness-<version>.mkp` from the [releases page](https://gi
 As the site user (`omd su <site>`):
 
 ```bash
-mkp add influxdb2_freshness-0.0.1.mkp
-mkp enable influxdb2_freshness 0.0.1
+mkp add influxdb2_freshness-1.0.0.mkp
+mkp enable influxdb2_freshness 1.0.0
 ```
 
 Or in the web UI: **Setup > Maintenance > Extension packages > Upload package**. Then activate the changes.

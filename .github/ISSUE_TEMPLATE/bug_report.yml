@@ -17,7 +17,7 @@ body:
     id: mkp_version
     attributes:
       label: MKP version
-      placeholder: e.g. 0.0.1 (from `mkp list`)
+      placeholder: e.g. 1.0.0 (from `mkp list`)
     validations:
       required: true
   - type: input
