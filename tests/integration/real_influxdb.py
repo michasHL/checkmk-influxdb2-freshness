@@ -6,7 +6,8 @@ Usage: real_influxdb.py <base-url>
 The server must be fresh (not set up yet); this script runs the initial setup,
 writes sample points (including names with quotes and ${...}) and checks what
 the special agent and the agent plugin report. Used by CI; stdlib only.
-Set PLUGIN_PYTHON to run the agent plugin with another interpreter.
+Set PLUGIN_PYTHON to run the agent plugin with another interpreter, for
+example tests/integration/docker_python.sh.
 """
 
 from __future__ import annotations

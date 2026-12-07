@@ -81,17 +81,17 @@ jobs:
         with:
           persist-credentials: false
 
-      # 3.8 runs the agent plugin (oldest supported host Python), 3.12 the rest.
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: |
-            3.8
-            3.12
+          python-version: "3.12"
 
+      # The agent plugin runs in a Python 3.8 container (oldest supported host Python).
       - name: Run both collectors against InfluxDB 2.7 and 2.10
         env:
-          PLUGIN_PYTHON: python3.8
+          PLUGIN_PYTHON: tests/integration/docker_python.sh
+          PYTHON_IMAGE: python:3.8-slim
         run: |
+          docker pull --quiet "$PYTHON_IMAGE"
           for version in 2.7.12 2.10.1; do
             echo "::group::InfluxDB ${version}"
             docker run -d --name "influxdb-${version}" -p 127.0.0.1:8086:8086 "influxdb:${version}"
