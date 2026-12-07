@@ -43,7 +43,7 @@ Service states:
 | InfluxDB cannot be reached, returns an HTTP error, or the bucket does not exist | CRIT, with the error from InfluxDB |
 | Configuration error for this service, for example a missing token, an invalid lookback or two checks that create the same service name | UNKNOWN |
 
-The collector service shows problems that no freshness service exists for yet, for example a failed tag query on a new host or an invalid check in the configuration. A query error is CRIT, a configuration error is UNKNOWN, and a tag-based check that found no tag values within the lookback window is WARN. A problem with one check does not change the state of the healthy freshness services.
+The collector service shows problems that no freshness service exists for yet, for example a failed tag query on a new host or an invalid check in the configuration. A query error is CRIT, a configuration error is UNKNOWN, and a tag-based check whose query returned no tag values within the lookback window is WARN, even if other checks on the same bucket have data. A problem with one check does not change the state of the healthy freshness services.
 
 ## Installation
 
@@ -113,7 +113,7 @@ Checkmk passes the token to the special agent as a password store reference (`--
    The plugin runs as root and sends the token to the URL in the config. It therefore refuses a config file, token file or CLI profile that is not owned by root, that group or others can write, or that is not a regular file. It also refuses a token file that every user can read.
 4. Run a service discovery on the host.
 
-If the host already has a working `influx` CLI setup, you can leave out `url`, `org` and the token. The plugin then reads the active profile from `/root/.influxdbv2/configs`. If you set `url` but no token, the URL must point to the same server as the profile (same scheme, host and port; `localhost`, `127.0.0.1` and `::1` count as the same host), because the profile token belongs to that server. See [`examples/influxdb2_freshness-cli-profile.json`](examples/influxdb2_freshness-cli-profile.json).
+If the host already has a working `influx` CLI setup, you can leave out `url`, `org` and the token. The plugin then reads the active profile from `/root/.influxdbv2/configs`. If you set `url` but no token, the URL must point to the same server as the profile (same scheme, host and port), because the profile token belongs to that server. The host is compared as written: `localhost`, `127.0.0.1` and `::1` count as different servers, because they can be different listeners. The simplest setup leaves `url` out. See [`examples/influxdb2_freshness-cli-profile.json`](examples/influxdb2_freshness-cli-profile.json).
 
 Without a config file the plugin prints nothing.
 
@@ -183,10 +183,10 @@ A line with `scope` marks a tag-based check that ran. It lets the check report a
 | `HTTP 3xx redirect` | The agent does not follow redirects, because it would send the token to the new location. Set the final URL, usually `https://`. |
 | `certificate verify failed` | Set `ca_bundle` (agent plugin) or use a trusted certificate. For a lab setup you can turn off certificate checks. |
 | `Cannot read API token from password store` | The password was deleted or renamed in Setup. Edit the rule and pick the password again. |
-| `Item is produced by more than one check` | Two checks create the same service name. Set `item_prefix` on one of them. |
+| `Item is produced by more than one check` | Two checks create the same service name, also when tag values differ only in leading or trailing spaces. Set `item_prefix` on one of them. |
 | `... is world-readable; run chmod 600 on it` | The agent plugin found a token in a file every local user can read. |
 | `... is writable by group or others` or `must be owned by root` | Another account could change the file and send the token elsewhere. Run `chown root:root` and `chmod 600` on it. |
-| `The influx CLI profile token is for ...` | The configured `url` points to a different server than the CLI profile. Set `token_file` for that server. |
+| `The influx CLI profile token belongs to another server than 'url'` | The configured `url` differs from the CLI profile URL in scheme, host or port. Remove `url` to use the profile's server, or set `token_file`. |
 | `InfluxDB API token contains whitespace or control characters` | The token was pasted with a line break or a space. Store it again without them. |
 | Services missing after discovery | Look at the `InfluxDB Freshness Collector` service, or at the raw section with `cmk -d <host> \| grep -A20 influxdb2_freshness`. A line with `"scope":""` and an `error` is a problem with the whole configuration. |
 | Rule set not shown after `mkp enable` | Run `omd reload apache` as the site user. |

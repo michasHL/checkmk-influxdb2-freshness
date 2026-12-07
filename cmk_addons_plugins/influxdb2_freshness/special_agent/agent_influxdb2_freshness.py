@@ -77,11 +77,16 @@ def validate_url(value: object) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ConfigError("InfluxDB URL is empty")
     url = value.strip()
-    parts = urllib.parse.urlsplit(url)
-    if parts.scheme.lower() not in ("http", "https") or not parts.netloc:
-        raise ConfigError(f"Invalid InfluxDB URL {url!r}: must start with http:// or https://")
-    if parts.username or parts.password:
+    try:
+        parts = urllib.parse.urlsplit(url)
+        parts.port  # noqa: B018 - raises ValueError for a bad port
+    except ValueError:
+        raise ConfigError("Invalid InfluxDB URL: cannot parse it") from None
+    if "@" in parts.netloc:
+        # Checked first, so no error message ever repeats the credentials.
         raise ConfigError("InfluxDB URL must not contain credentials")
+    if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+        raise ConfigError(f"Invalid InfluxDB URL {url!r}: must start with http:// or https://")
     return url
 
 
@@ -96,7 +101,7 @@ def validate_token(value: object) -> str:
 
 def redact(text: str, secret: str) -> str:
     """Remove the token from diagnostics before they reach the agent output."""
-    return text.replace(secret, "***") if len(secret) >= 4 else text
+    return text.replace(secret, "***") if secret else text
 
 
 def validate_timeout(value: object) -> float:
@@ -180,7 +185,8 @@ def parse_flux_csv(body: str) -> list[dict[str, str]]:
         # zip(strict=...) needs Python 3.10; the lengths are checked above.
         row = dict(zip(header, parsed))  # noqa: B905
         if "error" in header and "reference" in header:
-            raise FreshnessError(f"Flux query error: {shorten(row.get('error', ''))}")
+            # Not shortened here: query_flux redacts the token first, then shortens.
+            raise FreshnessError(f"Flux query error: {row.get('error', '')}")
         rows.append(row)
     return rows
 
@@ -208,10 +214,12 @@ def _http_error_message(exc: urllib.error.HTTPError, token: str) -> str:
     detail = ""
     try:
         raw = exc.read(4096).decode("utf-8", errors="replace")
-        detail = redact(str(json.loads(raw).get("message") or ""), token)
+        detail = str(json.loads(raw).get("message") or "")
     except Exception:  # noqa: BLE001 - the HTTP status alone is still useful
         pass
-    return f"HTTP {exc.code} {exc.reason}" + (f": {shorten(detail)}" if detail else "")
+    # Reason and message both come from the server, so both are redacted.
+    message = f"HTTP {exc.code} {exc.reason}" + (f": {detail}" if detail else "")
+    return shorten(redact(message, token))
 
 
 def _read_body(resp: Any) -> bytes:
@@ -275,7 +283,7 @@ def query_flux(
     try:
         return parse_flux_csv(body.decode("utf-8", errors="replace"))
     except FreshnessError as exc:
-        raise FreshnessError(redact(str(exc), token)) from None
+        raise FreshnessError(shorten(redact(str(exc), token))) from None
 
 
 def normalize_check(raw: object) -> dict[str, Any]:
@@ -316,6 +324,11 @@ def describe_check(raw: object) -> str:
     if isinstance(raw, Mapping):
         return f"{raw.get('bucket', '?')}/{raw.get('measurement', '?')}"
     return "?"
+
+
+def make_item(prefix: str, value: str) -> str:
+    """Service item; the check plugin strips items the same way."""
+    return f"{prefix} {value}".strip()
 
 
 def scope_error(scope: str, error: str, kind: str = "config") -> dict[str, Any]:
@@ -381,20 +394,16 @@ def collect(
             kind = "config" if isinstance(exc, ConfigError) else "query"
             targets = chk["expected_values"] if tag_key else [measurement]
             for value in targets:
-                record = {**base, "item": f"{prefix} {value}", "tag_value": value}
+                record = {**base, "item": make_item(prefix, value), "tag_value": value}
                 emit({**record, "error": str(exc), "error_kind": kind}, origin)
             if tag_key:
                 records.append({**base, "scope": prefix, "error": str(exc), "error_kind": kind})
             continue
 
-        if tag_key:
-            # Lets the check report "no data" for discovered tag values that vanished.
-            records.append({**base, "scope": prefix})
-
         seen: dict[str, tuple[str, float | None]] = {}
         for row in rows:
             value = row.get(tag_key, "") if tag_key else measurement
-            if not value:
+            if not value.strip():
                 continue
             ts_str = row.get("_time", "")
             ts = parse_iso_epoch(ts_str)
@@ -402,13 +411,17 @@ def collect(
             if prev is None or (ts is not None and (prev[1] is None or ts > prev[1])):
                 seen[value] = (ts_str, ts)
 
-        if not tag_key:
+        if tag_key:
+            # Lets the check report "no data" for discovered tag values that vanished,
+            # and the collector service report a tag query that found nothing.
+            records.append({**base, "scope": prefix, "observed": len(seen)})
+        else:
             seen.setdefault(measurement, ("", None))
         for value in dict.fromkeys(chk["expected_values"] + sorted(seen)):
             ts_str, ts = seen.get(value, ("", None))
             record = {
                 **base,
-                "item": f"{prefix} {value}",
+                "item": make_item(prefix, value),
                 "tag_value": value,
                 "last_time_iso": ts_str or None,
                 "last_timestamp": ts,

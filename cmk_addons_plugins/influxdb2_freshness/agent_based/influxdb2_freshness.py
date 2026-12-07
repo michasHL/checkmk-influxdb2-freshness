@@ -46,6 +46,7 @@ class Scope:
     lookback: str
     error: str | None = None
     error_kind: str = "config"
+    observed: int | None = None
 
 
 @dataclass
@@ -82,7 +83,12 @@ def parse_influxdb2_freshness(string_table: StringTable) -> Section:
         lookback = _text(obj.get("lookback")) or "?"
 
         if isinstance(obj.get("scope"), str) and "item" not in obj:
-            section.scopes.append(Scope(obj["scope"], lookback, error, kind))
+            observed = _number(obj.get("observed"))
+            section.scopes.append(
+                Scope(
+                    obj["scope"], lookback, error, kind, None if observed is None else int(observed)
+                )
+            )
             continue
 
         item = (_text(obj.get("item")) or "").strip()
@@ -179,9 +185,7 @@ def check_influxdb2_freshness_collector(section: Section) -> CheckResult:
         if scope.error:
             where = f"{scope.prefix}: " if scope.prefix else ""
             yield _error_result(f"{where}{scope.error}", scope.error_kind)
-        elif scope.prefix and not any(
-            item.startswith(f"{scope.prefix} ") for item in section.series
-        ):
+        elif scope.observed == 0:
             yield Result(
                 state=State.WARN,
                 summary=f"{scope.prefix}: no tag values within lookback window ({scope.lookback})",

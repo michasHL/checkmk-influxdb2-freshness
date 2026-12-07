@@ -152,23 +152,41 @@ def test_cli_profile_token_stays_with_its_server(tmp_path, plugin) -> None:
     base = {"influx_configs_path": str(configs), "checks": CHECKS}
     for url in ("https://second.example", "http://first.example", "https://first.example:8086"):
         records = plugin.records_from_config({**base, "url": url}, tmp_path / "c")
-        assert "set 'token_file' for this URL" in records[0]["error"], url
+        assert "remove 'url' to use the profile's server" in records[0]["error"], url
         assert "cli-token" not in json.dumps(records)
+    for url, message in (
+        ("https://user:pw@first.example", "must not contain credentials"),
+        ("http://[::1", "cannot parse it"),
+        ("http://first.example:99999", "cannot parse it"),
+    ):
+        records = plugin.records_from_config({**base, "url": url}, tmp_path / "c")
+        assert message in records[0]["error"] and "pw" not in records[0]["error"], url
     for url in ("https://FIRST.example:443/", "https://first.example"):
         (call,) = plugin.records_from_config({**base, "url": url}, tmp_path / "c")
         assert call["token"] == "cli-token"
 
 
-def test_cli_profile_token_accepts_other_loopback_names(tmp_path, plugin) -> None:
+def test_cli_profile_token_needs_the_exact_loopback_name(tmp_path, plugin) -> None:
     configs = _secret(
         tmp_path / "configs",
-        '[main]\n  url = "http://localhost:8086"\n  token = "cli-token"\n  org = "o"\n',
+        '[main]\n  url = "http://127.0.0.1:8086"\n  token = "cli-token"\n  org = "o"\n',
     )
     plugin.collect = lambda **kwargs: [kwargs]
     base = {"influx_configs_path": str(configs), "checks": CHECKS}
-    for url in ("http://127.0.0.1:8086", "http://[::1]:8086"):
-        (call,) = plugin.records_from_config({**base, "url": url}, tmp_path / "c")
-        assert call["token"] == "cli-token"
+    for url in ("http://localhost:8086", "http://[::1]:8086"):
+        records = plugin.records_from_config({**base, "url": url}, tmp_path / "c")
+        assert "cli-token" not in json.dumps(records), url
+    (call,) = plugin.records_from_config(base, tmp_path / "c")
+    assert (call["url"], call["token"]) == ("http://127.0.0.1:8086", "cli-token")
+
+
+def test_fifo_config_is_refused_without_hanging(tmp_path) -> None:
+    os.mkfifo(tmp_path / "influxdb2_freshness.json", 0o600)
+    env = {**os.environ, "MK_CONFDIR": str(tmp_path)}
+    out = subprocess.run(
+        [sys.executable, str(AGENT_PLUGIN)], env=env, capture_output=True, text=True, timeout=10
+    ).stdout
+    assert "is not a regular file" in out
 
 
 def test_invalid_json_config(tmp_path) -> None:

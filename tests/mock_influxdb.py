@@ -95,6 +95,16 @@ class MockInfluxDB:
                     auth = self.headers.get("Authorization")
                     self._send(401, json.dumps({"message": f"rejected {auth}"}), "application/json")
                     return
+                if parts.path == "/reason/api/v2/query":
+                    self.send_response(502, f"Bad {self.headers.get('Authorization')}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                if parts.path == "/fluxerror/api/v2/query":
+                    msg = "x" * 285 + " " + str(self.headers.get("Authorization"))
+                    body = f",error,reference\r\n,{msg},\r\n"
+                    self._send(200, body, "text/csv")
+                    return
                 if parts.path in ("/truncated/api/v2/query", "/interrupted/api/v2/query"):
                     self.send_response(200)
                     self.send_header("Content-Type", "text/csv")

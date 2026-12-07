@@ -110,7 +110,9 @@ def test_global_config_problem_shows_on_collector_not_on_healthy_items() -> None
 def test_collector_reports_failures_without_any_series() -> None:
     section = _section(
         {"scope": "b", "lookback": "-7d", "error": "HTTP 404 bucket not found"},
-        {"scope": "c", "lookback": "-7d"},
+        {"scope": "c", "lookback": "-7d", "observed": 0},
+        _series("c expected", last_timestamp=None),
+        {"scope": "d", "lookback": "-7d", "observed": 1},
         {"scope": "d", "lookback": "-7d"},
         _series("d x", last_timestamp=NOW, error="Item is produced twice", error_kind="config"),
     )
@@ -119,7 +121,7 @@ def test_collector_reports_failures_without_any_series() -> None:
     assert _states(results) == [State.CRIT, State.WARN, State.OK]
     assert results[0].summary == "b: HTTP 404 bucket not found"
     assert results[1].summary == "c: no tag values within lookback window (-7d)"
-    assert results[2].summary == "1 series, 1 with errors (see their services)"
+    assert results[2].summary == "2 series, 1 with errors (see their services)"
 
 
 def test_parser_is_robust_against_garbage() -> None:

@@ -232,11 +232,60 @@ def test_collision_between_tag_keys_of_one_measurement(core) -> None:
     assert all("check 1 (b/m by site), check 2 (b/m by region)" in r["error"] for r in west)
 
 
-def test_token_is_redacted_from_echoed_errors(core) -> None:
-    with MockInfluxDB(TOKEN, "demo", DATA) as mock:
-        records = _collect(core, f"{mock.url}/echo", [{"bucket": "b", "measurement": "power"}])
-    assert "rejected Token ***" in records[0]["error"]
-    assert TOKEN not in json.dumps(records)
+@pytest.mark.parametrize("token", [TOKEN, "abc"])
+@pytest.mark.parametrize("path", ["echo", "reason", "fluxerror"])
+def test_token_is_redacted_from_echoed_errors(core, path: str, token: str) -> None:
+    with MockInfluxDB(token, "demo", DATA) as mock:
+        records = _collect(
+            core, f"{mock.url}/{path}", [{"bucket": "b", "measurement": "power"}], token=token
+        )
+    error = records[0]["error"]
+    assert "Token ***" in error or error.endswith("..."), error
+    # No full token and no prefix of it cut off by shortening.
+    assert not any(token[:n] in error.split("Token ")[-1] for n in range(2, len(token) + 1))
+    assert token not in json.dumps(records)
+
+
+def test_items_that_differ_only_in_trailing_space_collide(core) -> None:
+    def fake_query(_url, _org, _token, flux, **_kw):
+        value = "west" if '"power"' in flux else "west "
+        return [{"site": value, "_time": "2026-01-01T00:00:00Z"}]
+
+    checks = [
+        {"bucket": "b", "measurement": "power", "tag_key": "site"},
+        {"bucket": "b", "measurement": "energy", "tag_key": "site"},
+    ]
+    records = _collect(core, "http://x", checks, query=fake_query)
+    west = [r for r in records if "item" in r]
+    assert [r["item"] for r in west] == ["b west", "b west"]
+    assert all("more than one check" in r["error"] for r in west)
+
+
+def test_scope_records_count_observed_tag_values(core) -> None:
+    def fake_query(_url, _org, _token, flux, **_kw):
+        return [{"site": "a", "_time": "2026-01-01T00:00:00Z"}] if '"power"' in flux else []
+
+    checks = [
+        {"bucket": "b", "measurement": "power", "tag_key": "site"},
+        {"bucket": "b", "measurement": "energy", "tag_key": "site", "expected_values": ["x"]},
+    ]
+    records = _collect(core, "http://x", checks, query=fake_query)
+    assert [r["observed"] for r in records if "scope" in r] == [1, 0]
+
+
+@pytest.mark.parametrize(
+    ("url", "message"),
+    [
+        ("http://[::1", "cannot parse it"),
+        ("http://x:99999", "cannot parse it"),
+        ("http://user:secretpw@x", "must not contain credentials"),
+        ("ftp://user:secretpw@x", "must not contain credentials"),
+    ],
+)
+def test_bad_urls_are_config_errors_without_echoing_credentials(core, url, message) -> None:
+    with pytest.raises(core.ConfigError, match=message) as info:
+        core.validate_url(url)
+    assert "secretpw" not in str(info.value)
 
 
 @pytest.mark.parametrize("token", ["", "abc\ndef", "abc def", "abc\x7f"])
