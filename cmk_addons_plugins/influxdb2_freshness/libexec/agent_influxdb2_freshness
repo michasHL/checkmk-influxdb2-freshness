@@ -1,0 +1,4 @@
+#!/bin/sh
+# Copyright (C) 2026 Michael Kranz <michasHL> - License: GNU General Public License v2
+
+exec python3 -m cmk_addons.plugins.influxdb2_freshness.special_agent.agent_influxdb2_freshness "$@"

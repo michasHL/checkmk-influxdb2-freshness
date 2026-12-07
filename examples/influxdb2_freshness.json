@@ -1,0 +1,27 @@
+{
+  "url": "https://influxdb.example.com:8086",
+  "org": "my-org",
+  "token_file": "/etc/check_mk/influxdb2.token",
+  "lookback": "-7d",
+  "timeout_seconds": 10,
+  "verify_ssl": true,
+  "ca_bundle": "/etc/ssl/certs/my-internal-ca.pem",
+  "checks": [
+    {
+      "bucket": "metrics",
+      "measurement": "power",
+      "tag_key": "site",
+      "expected_values": ["site-a", "site-b"]
+    },
+    {
+      "bucket": "metrics",
+      "measurement": "energy",
+      "tag_key": "site",
+      "item_prefix": "energy"
+    },
+    {
+      "bucket": "telegraf",
+      "measurement": "cpu"
+    }
+  ]
+}

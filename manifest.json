@@ -1,0 +1,10 @@
+{
+  "name": "influxdb2_freshness",
+  "title": "InfluxDB 2.x Data Freshness Monitoring",
+  "version": "0.0.1",
+  "author": "Michael Kranz <michasHL>",
+  "description": "Checks how old the newest data point in an InfluxDB 2.x bucket is, per measurement or per tag value, with a special agent (token in the Checkmk password store) or a Linux agent plugin.",
+  "download_url": "https://github.com/michasHL/checkmk-influxdb2-freshness",
+  "version.min_required": "2.4.0",
+  "version.usable_until": null
+}
