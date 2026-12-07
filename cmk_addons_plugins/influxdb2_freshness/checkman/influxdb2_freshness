@@ -1,0 +1,33 @@
+title: InfluxDB 2.x: Data Freshness
+agents: linux
+catalog: app/databases
+license: GPLv2
+distribution: influxdb2_freshness
+description:
+ This check reports the age of the newest data point in an InfluxDB 2.x
+ bucket, per measurement or per tag value. The data comes from a Flux
+ query on the {/api/v2/query} endpoint.
+
+ Two collectors produce the data. The special agent rule
+ {InfluxDB 2.x Data Freshness} queries InfluxDB from the Checkmk server and
+ reads the API token from the password store. The agent plugin
+ {mk_influxdb2_freshness} runs on a Linux host and reads
+ {/etc/check_mk/influxdb2_freshness.json}.
+
+ The service is {WARN} at 2 hours and {CRIT} at 6 hours by default.
+ Change the levels with the rule {InfluxDB 2.x data freshness}.
+ A series without data within the lookback window is {CRIT}.
+ A failed query, for example a wrong token or a missing bucket, is {CRIT}.
+ A configuration error, for example an invalid lookback or two checks with
+ the same service name, is {UNKNOWN}.
+ Problems with other checks do not change this service. The service
+ {InfluxDB Freshness Collector} reports them.
+
+item:
+ The item prefix, or the bucket name if no prefix is set, followed by the
+ tag value or the measurement name, for example {metrics site-a}.
+
+discovery:
+ One service is created for each tag value that has data within the
+ lookback window, for each expected tag value, and for each check without
+ a tag key.

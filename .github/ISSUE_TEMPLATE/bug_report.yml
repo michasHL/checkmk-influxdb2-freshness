@@ -1,0 +1,44 @@
+name: Bug report
+description: Report a bug in this Checkmk Extension Package (MKP)
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! Please sanitize any hostnames, IP addresses, API tokens, or private keys before pasting agent output.
+  - type: input
+    id: checkmk_version
+    attributes:
+      label: Checkmk version & edition
+      placeholder: e.g. Checkmk Raw 2.4.0p5 / 2.5.0
+    validations:
+      required: true
+  - type: input
+    id: mkp_version
+    attributes:
+      label: MKP version
+      placeholder: e.g. 1.0.0 (from `mkp list`)
+    validations:
+      required: true
+  - type: input
+    id: influxdb_version
+    attributes:
+      label: InfluxDB version, deployment and collector
+      placeholder: e.g. InfluxDB 2.7.12 in Docker, special agent (or agent plugin with Python 3.11)
+    validations:
+      required: false
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the issue, expected behavior, and steps to reproduce.
+    validations:
+      required: true
+  - type: textarea
+    id: agent_output
+    attributes:
+      label: Sanitized agent output & check result
+      description: Paste relevant `cmk -d <host>` section output and `cmk -nv <host>` / crash report traceback (redacting any secrets).
+      render: text
+    validations:
+      required: false

@@ -1,0 +1,12 @@
+{
+  "influx_configs_path": "/root/.influxdbv2/configs",
+  "lookback": "-7d",
+  "checks": [
+    {
+      "bucket": "metrics",
+      "measurement": "power",
+      "tag_key": "site",
+      "expected_values": ["site-a", "site-b"]
+    }
+  ]
+}

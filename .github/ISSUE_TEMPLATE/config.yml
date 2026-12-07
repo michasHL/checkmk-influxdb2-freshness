@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Checkmk Exchange
+    url: https://exchange.checkmk.com/
+    about: Browse published Checkmk community extension packages
+  - name: Checkmk Forum
+    url: https://forum.checkmk.com/
+    about: General Checkmk usage questions and community discussions

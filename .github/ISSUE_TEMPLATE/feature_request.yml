@@ -1,0 +1,26 @@
+name: Feature request
+description: Suggest a new check, metric, ruleset option, or improvement
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Use case / problem statement
+      description: What monitoring scenario or metric are you trying to cover?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the expected service output, ruleset parameters, or agent plugin behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: sample_output
+    attributes:
+      label: Sample command or API output (optional)
+      description: Provide sanitized sample data from the target system to help design parsing and unit tests.
+      render: text
+    validations:
+      required: false
