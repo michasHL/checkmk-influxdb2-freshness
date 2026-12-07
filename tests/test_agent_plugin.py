@@ -123,12 +123,44 @@ def test_world_readable_token_files_are_refused(tmp_path, plugin) -> None:
         "checks": CHECKS,
         "influx_configs_path": str(tmp_path / "none"),
     }
-    records = plugin.records_from_config(cfg, cfg_path)
+    records = plugin.records_from_config(cfg, cfg_path, cfg_path.stat().st_mode)
     assert "world-readable" in records[0]["error"]
 
 
+@pytest.mark.parametrize("mode", [0o664, 0o646])
+def test_config_writable_by_others_is_refused(tmp_path, mode: int) -> None:
+    cfg = {"org": "o", "token_file": "/nonexistent", "checks": CHECKS}
+    _secret(tmp_path / "influxdb2_freshness.json", json.dumps(cfg), mode)
+    records = _run_plugin(tmp_path)
+    assert len(records) == 1 and "writable by group or others" in records[0]["error"]
+
+
+def test_cli_profile_writable_by_others_is_refused(tmp_path, plugin) -> None:
+    configs = _secret(tmp_path / "configs", '[a]\n  token = "x"\n', 0o620)
+    records = plugin.records_from_config(
+        {"org": "o", "influx_configs_path": str(configs), "checks": CHECKS}, tmp_path / "c"
+    )
+    assert "writable by group or others" in records[0]["error"]
+
+
+def test_cli_profile_token_stays_with_its_server(tmp_path, plugin) -> None:
+    configs = _secret(
+        tmp_path / "configs",
+        '[main]\n  url = "https://first.example"\n  token = "cli-token"\n  org = "o"\n',
+    )
+    plugin.collect = lambda **kwargs: [kwargs]
+    base = {"influx_configs_path": str(configs), "checks": CHECKS}
+    for url in ("https://second.example", "http://first.example", "https://first.example:8086"):
+        records = plugin.records_from_config({**base, "url": url}, tmp_path / "c")
+        assert "set 'token_file' for this URL" in records[0]["error"], url
+        assert "cli-token" not in json.dumps(records)
+    for url in ("https://FIRST.example:443/", "https://first.example"):
+        (call,) = plugin.records_from_config({**base, "url": url}, tmp_path / "c")
+        assert call["token"] == "cli-token"
+
+
 def test_invalid_json_config(tmp_path) -> None:
-    (tmp_path / "influxdb2_freshness.json").write_text("{oops", encoding="utf-8")
+    _secret(tmp_path / "influxdb2_freshness.json", "{oops")
     records = _run_plugin(tmp_path)
     assert records[0]["scope"] == "" and "Cannot load" in records[0]["error"]
 

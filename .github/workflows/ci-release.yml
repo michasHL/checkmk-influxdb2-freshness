@@ -173,7 +173,7 @@ jobs:
           for image in checkmk/check-mk-raw:2.4.0-latest checkmk/check-mk-community:2.5.0-latest; do
             echo "::group::${image}"
             docker run --rm -i --entrypoint /bin/bash \
-              -v "${{ github.workspace }}:/work:ro" \
+              -v "${GITHUB_WORKSPACE}:/work:ro" \
               "${image}" -es < tests/integration/checkmk_container.sh
             echo "::endgroup::"
           done

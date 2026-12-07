@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import csv
 import datetime as dt
+import http.client
 import io
 import json
 import re
@@ -82,6 +83,20 @@ def validate_url(value: object) -> str:
     if parts.username or parts.password:
         raise ConfigError("InfluxDB URL must not contain credentials")
     return url
+
+
+def validate_token(value: object) -> str:
+    if not isinstance(value, str) or not value:
+        raise ConfigError("InfluxDB API token is empty")
+    if any(ord(c) <= 32 or ord(c) == 127 for c in value):
+        # Rejected early: http.client would echo the whole header in its error.
+        raise ConfigError("InfluxDB API token contains whitespace or control characters")
+    return value
+
+
+def redact(text: str, secret: str) -> str:
+    """Remove the token from diagnostics before they reach the agent output."""
+    return text.replace(secret, "***") if len(secret) >= 4 else text
 
 
 def validate_timeout(value: object) -> float:
@@ -189,14 +204,32 @@ def make_ssl_context(verify: bool = True, ca_bundle: str | None = None) -> ssl.S
         raise ConfigError(f"Cannot load CA bundle {ca_bundle!r}: {exc}") from None
 
 
-def _http_error_message(exc: urllib.error.HTTPError) -> str:
+def _http_error_message(exc: urllib.error.HTTPError, token: str) -> str:
     detail = ""
     try:
         raw = exc.read(4096).decode("utf-8", errors="replace")
-        detail = str(json.loads(raw).get("message") or "")
+        detail = redact(str(json.loads(raw).get("message") or ""), token)
     except Exception:  # noqa: BLE001 - the HTTP status alone is still useful
         pass
     return f"HTTP {exc.code} {exc.reason}" + (f": {shorten(detail)}" if detail else "")
+
+
+def _read_body(resp: Any) -> bytes:
+    """Read the whole response, bounded, and refuse bodies cut off early."""
+    chunks: list[bytes] = []
+    size = 0
+    while True:
+        chunk = resp.read(65536)
+        if not chunk:
+            break
+        size += len(chunk)
+        if size > MAX_RESPONSE_BYTES:
+            raise FreshnessError("InfluxDB response too large")
+        chunks.append(chunk)
+    # http.client leaves "length" > 0 when the peer closes before Content-Length.
+    if getattr(resp, "length", None):
+        raise FreshnessError("InfluxDB response was truncated")
+    return b"".join(chunks)
 
 
 def query_flux(
@@ -207,6 +240,7 @@ def query_flux(
     timeout: float = DEFAULT_TIMEOUT,
     ssl_context: ssl.SSLContext | None = None,
 ) -> list[dict[str, str]]:
+    token = validate_token(token)
     endpoint = f"{url.rstrip('/')}/api/v2/query?{urllib.parse.urlencode({'org': org})}"
     req = urllib.request.Request(
         endpoint,
@@ -224,15 +258,24 @@ def query_flux(
     opener = urllib.request.build_opener(*handlers)
     try:
         with opener.open(req, timeout=timeout) as resp:
-            body = resp.read(MAX_RESPONSE_BYTES + 1)
+            body = _read_body(resp)
+    except FreshnessError as exc:
+        raise type(exc)(redact(str(exc), token)) from None
     except urllib.error.HTTPError as exc:
-        raise FreshnessError(f"InfluxDB query failed: {_http_error_message(exc)}") from None
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
-        reason = getattr(exc, "reason", exc)
-        raise FreshnessError(f"InfluxDB query failed: {shorten(str(reason))}") from None
-    if len(body) > MAX_RESPONSE_BYTES:
-        raise FreshnessError("InfluxDB response too large")
-    return parse_flux_csv(body.decode("utf-8", errors="replace"))
+        raise FreshnessError(f"InfluxDB query failed: {_http_error_message(exc, token)}") from None
+    except (
+        urllib.error.URLError,
+        http.client.HTTPException,
+        TimeoutError,
+        OSError,
+        ValueError,
+    ) as exc:
+        reason = redact(str(getattr(exc, "reason", exc)), token)
+        raise FreshnessError(f"InfluxDB query failed: {shorten(reason)}") from None
+    try:
+        return parse_flux_csv(body.decode("utf-8", errors="replace"))
+    except FreshnessError as exc:
+        raise FreshnessError(redact(str(exc), token)) from None
 
 
 def normalize_check(raw: object) -> dict[str, Any]:
@@ -294,24 +337,18 @@ def collect(
     """Run all checks; every problem ends up as an error record, never as silence."""
     now = time.time() if now is None else now
     records: list[dict[str, Any]] = []
-    owner: dict[str, str] = {}
+    producers: dict[str, list[str]] = {}
 
     def emit(record: dict[str, Any], origin: str) -> None:
-        item = record["item"]
-        if item in owner and owner[item] != origin:
-            record = {
-                **record,
-                "error": f"Item is produced by more than one check ({owner[item]} and "
-                f"{origin}); set a distinct item_prefix",
-                "error_kind": "config",
-            }
-        owner.setdefault(item, origin)
+        origins = producers.setdefault(record["item"], [])
+        if origin not in origins:
+            origins.append(origin)
         records.append(record)
 
     if not checks:
         return [scope_error("", "No checks configured")]
 
-    for raw in checks:
+    for number, raw in enumerate(checks, 1):
         try:
             chk = normalize_check(raw)
         except ConfigError as exc:
@@ -319,7 +356,11 @@ def collect(
             continue
 
         prefix, measurement, tag_key = chk["item_prefix"], chk["measurement"], chk["tag_key"]
-        origin = f"{chk['bucket']}/{measurement}"
+        # One origin per configured check, so two checks on the same measurement
+        # with different tag keys still count as two producers.
+        origin = f"check {number} ({chk['bucket']}/{measurement}" + (
+            f" by {tag_key})" if tag_key else ")"
+        )
         base = {
             "bucket": chk["bucket"],
             "measurement": measurement,
@@ -376,6 +417,16 @@ def collect(
                 record["error"] = f"Cannot parse InfluxDB timestamp {shorten(ts_str, 60)!r}"
                 record["error_kind"] = "query"
             emit(record, origin)
+
+    # Mark every record of a shared item, so no emission order can hide one.
+    for record in records:
+        origins = producers.get(record.get("item", ""), [])
+        if len(origins) > 1:
+            record["error"] = (
+                f"Item is produced by more than one check ({', '.join(origins)}); "
+                "set a distinct item_prefix"
+            )
+            record["error_kind"] = "config"
     return records
 
 
@@ -450,9 +501,9 @@ def run(args: argparse.Namespace) -> list[dict[str, Any]]:
         lookback = validate_lookback(args.lookback)
         if not args.org.strip():
             raise ConfigError("InfluxDB organization is empty")
-        token = args.token if args.token is not None else resolve_token_reference(args.token_id)
-        if not token:
-            raise ConfigError("InfluxDB API token is empty")
+        token = validate_token(
+            args.token if args.token is not None else resolve_token_reference(args.token_id)
+        )
         ssl_context = make_ssl_context(verify=not args.no_cert_check)
     except ConfigError as exc:
         return [scope_error("", str(exc))]

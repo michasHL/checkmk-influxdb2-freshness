@@ -207,10 +207,57 @@ def test_item_collisions_become_errors(core) -> None:
     with MockInfluxDB(TOKEN, "demo", DATA) as mock:
         records = _collect(core, mock.url, checks)
     items = [r for r in records if "item" in r]
-    collided = [r for r in items if r["item"] == "b site-a" and "error" in r]
-    assert len(collided) == 1 and "item_prefix" in collided[0]["error"]
-    assert collided[0]["error_kind"] == "config"
+    collided = [r for r in items if r["item"] == "b site-a"]
+    assert len(collided) == 2
+    assert all("item_prefix" in r["error"] and r["error_kind"] == "config" for r in collided)
     assert any(r["item"] == "b-energy site-a" and "error" not in r for r in items)
+
+
+def test_collision_between_tag_keys_of_one_measurement(core) -> None:
+    rows = {
+        "site": [{"site": "west", "_time": "2020-01-01T00:00:00Z"}],
+        "region": [{"region": "west", "_time": "2026-01-01T00:00:00Z"}],
+    }
+
+    def fake_query(_url, _org, _token, flux, **_kw):
+        return rows["site" if '"site"' in flux else "region"]
+
+    checks = [
+        {"bucket": "b", "measurement": "m", "tag_key": "site"},
+        {"bucket": "b", "measurement": "m", "tag_key": "region"},
+    ]
+    records = _collect(core, "http://x", checks, query=fake_query)
+    west = [r for r in records if r.get("item") == "b west"]
+    assert len(west) == 2
+    assert all("check 1 (b/m by site), check 2 (b/m by region)" in r["error"] for r in west)
+
+
+def test_token_is_redacted_from_echoed_errors(core) -> None:
+    with MockInfluxDB(TOKEN, "demo", DATA) as mock:
+        records = _collect(core, f"{mock.url}/echo", [{"bucket": "b", "measurement": "power"}])
+    assert "rejected Token ***" in records[0]["error"]
+    assert TOKEN not in json.dumps(records)
+
+
+@pytest.mark.parametrize("token", ["", "abc\ndef", "abc def", "abc\x7f"])
+def test_malformed_tokens_are_config_errors(core, token: str) -> None:
+    with pytest.raises(core.ConfigError):
+        core.validate_token(token)
+    records = _collect(
+        core, "http://127.0.0.1:9", [{"bucket": "b", "measurement": "m"}], token=token
+    )
+    assert records[0]["error_kind"] == "config"
+    if token:
+        assert token not in json.dumps(records)
+
+
+@pytest.mark.parametrize(("path", "message"), [("truncated", "truncated"), ("interrupted", "")])
+def test_cut_off_responses_are_query_errors(core, path: str, message: str) -> None:
+    checks = [{"bucket": "b", "measurement": "power"}, {"bucket": "b", "measurement": "energy"}]
+    with MockInfluxDB(TOKEN, "demo", DATA) as mock:
+        records = _collect(core, f"{mock.url}/{path}", checks)
+    assert [r["item"] for r in records] == ["b power", "b energy"]
+    assert all(r["error_kind"] == "query" and message in r["error"] for r in records)
 
 
 @pytest.mark.parametrize(

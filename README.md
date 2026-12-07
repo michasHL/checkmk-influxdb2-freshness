@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/images/icon.png" alt="influxdb2_freshness icon" width="128"></p>
+<p align="center"><img src="docs/images/icon.png" alt="influxdb2_freshness icon" width="72"></p>
 
 # `influxdb2_freshness` for Checkmk
 
@@ -29,6 +29,7 @@ InfluxDB 1.x and InfluxDB 3 are not supported. They do not run Flux on `/api/v2/
 | Service | What it checks | Metric | Setup rule |
 | :--- | :--- | :--- | :--- |
 | `InfluxDB Freshness <prefix> <series>` | Age of the newest `_time` for one measurement, or for one tag value of a measurement | `influxdb2_data_age` with a perfometer | InfluxDB 2.x data freshness |
+| `InfluxDB Freshness Collector` | Whether the collector could read its configuration and run every query | none | none |
 
 `<prefix>` is the bucket name unless you set an item prefix. `<series>` is the tag value if you set a tag key, otherwise the measurement name.
 
@@ -40,7 +41,9 @@ Service states:
 | Newest point is older than the warning or critical level (default 2 h and 6 h) | WARN or CRIT |
 | No point within the lookback window (default 7 days), for an expected tag value or a tag value that was discovered before | CRIT |
 | InfluxDB cannot be reached, returns an HTTP error, or the bucket does not exist | CRIT, with the error from InfluxDB |
-| Configuration error, for example a missing token, an invalid lookback or two checks that create the same service name | UNKNOWN |
+| Configuration error for this service, for example a missing token, an invalid lookback or two checks that create the same service name | UNKNOWN |
+
+The collector service shows problems that no freshness service exists for yet, for example a failed tag query on a new host or an invalid check in the configuration. A query error is CRIT, a configuration error is UNKNOWN, and a tag-based check that found no tag values within the lookback window is WARN. A problem with one check does not change the state of the healthy freshness services.
 
 ## Installation
 
@@ -106,9 +109,11 @@ Checkmk passes the token to the special agent as a password store reference (`--
    ```
 
 3. Put the token in `/etc/check_mk/influxdb2.token` and run `chmod 600` on it.
+
+   The plugin runs as root and sends the token to the URL in the config. It therefore refuses a config file, token file or CLI profile that is not owned by root, that group or others can write, or that is not a regular file. It also refuses a token file that every user can read.
 4. Run a service discovery on the host.
 
-If the host already has a working `influx` CLI setup, you can leave out `url`, `org` and the token. The plugin then reads the active profile from `/root/.influxdbv2/configs`. See [`examples/influxdb2_freshness-cli-profile.json`](examples/influxdb2_freshness-cli-profile.json).
+If the host already has a working `influx` CLI setup, you can leave out `url`, `org` and the token. The plugin then reads the active profile from `/root/.influxdbv2/configs`. If you set `url` but no token, the URL must point to the same server as the profile (same scheme, host and port), because the profile token belongs to that server. See [`examples/influxdb2_freshness-cli-profile.json`](examples/influxdb2_freshness-cli-profile.json).
 
 Without a config file the plugin prints nothing.
 
@@ -180,7 +185,10 @@ A line with `scope` marks a tag-based check that ran. It lets the check report a
 | `Cannot read API token from password store` | The password was deleted or renamed in Setup. Edit the rule and pick the password again. |
 | `Item is produced by more than one check` | Two checks create the same service name. Set `item_prefix` on one of them. |
 | `... is world-readable; run chmod 600 on it` | The agent plugin found a token in a file every local user can read. |
-| Services missing after discovery | Look at the raw section with `cmk -d <host> \| grep -A20 influxdb2_freshness`. A line with `"scope":""` and an `error` is a problem with the whole configuration. |
+| `... is writable by group or others` or `must be owned by root` | Another account could change the file and send the token elsewhere. Run `chown root:root` and `chmod 600` on it. |
+| `The influx CLI profile token is for ...` | The configured `url` points to a different server than the CLI profile. Set `token_file` for that server. |
+| `InfluxDB API token contains whitespace or control characters` | The token was pasted with a line break or a space. Store it again without them. |
+| Services missing after discovery | Look at the `InfluxDB Freshness Collector` service, or at the raw section with `cmk -d <host> \| grep -A20 influxdb2_freshness`. A line with `"scope":""` and an `error` is a problem with the whole configuration. |
 | Rule set not shown after `mkp enable` | Run `omd reload apache` as the site user. |
 
 To see the special agent command line, run `cmk -D <host>`. To run the special agent by hand as the site user, copy the command line from `cmk -D` and run it.
@@ -190,7 +198,8 @@ To see the special agent command line, run `cmk -D <host>`. To run the special a
 - The special agent gets the token as a password store reference, never as plaintext on the command line. `--token` exists for debugging only.
 - On Checkmk 2.5 the special agent reads the password store through the public `cmk.password_store.v1_unstable` API. Checkmk 2.4 has no public API for this, so on 2.4 it falls back to `cmk.utils.password_store.lookup`. This is the only use of a private Checkmk module in this package.
 - Both collectors refuse HTTP redirects, so the token is only sent to the configured URL.
-- Agent output never contains the token.
+- Agent output never contains the token. Error messages from InfluxDB or a proxy have the token replaced by `***`.
+- The agent plugin only trusts files owned by root that group and others cannot write. It sends a CLI profile token only to the server of that profile.
 
 Report security problems as described in [SECURITY.md](SECURITY.md).
 

@@ -141,9 +141,6 @@ def check_influxdb2_freshness(
     if entry.error:
         yield _error_result(entry.error, entry.error_kind)
         return
-    for scope in section.scopes:
-        if not scope.prefix and scope.error:
-            yield Result(state=State.WARN, summary=f"Configuration problem: {scope.error}")
     if entry.last_timestamp is None:
         yield Result(
             state=State.CRIT,
@@ -168,6 +165,35 @@ def check_influxdb2_freshness(
         )
 
 
+def discover_influxdb2_freshness_collector(section: Section) -> DiscoveryResult:
+    yield Service()
+
+
+def check_influxdb2_freshness_collector(section: Section) -> CheckResult:
+    """Report problems that no freshness service may exist for yet.
+
+    A failed tag query or a broken configuration produces no series on a new
+    host, so without this service the failure would only be in the raw output.
+    """
+    for scope in section.scopes:
+        if scope.error:
+            where = f"{scope.prefix}: " if scope.prefix else ""
+            yield _error_result(f"{where}{scope.error}", scope.error_kind)
+        elif scope.prefix and not any(
+            item.startswith(f"{scope.prefix} ") for item in section.series
+        ):
+            yield Result(
+                state=State.WARN,
+                summary=f"{scope.prefix}: no tag values within lookback window ({scope.lookback})",
+            )
+    failed = sum(1 for entry in section.series.values() if entry.error)
+    yield Result(
+        state=State.OK,
+        summary=f"{len(section.series)} series"
+        + (f", {failed} with errors (see their services)" if failed else ""),
+    )
+
+
 agent_section_influxdb2_freshness = AgentSection(
     name="influxdb2_freshness",
     parse_function=parse_influxdb2_freshness,
@@ -180,4 +206,12 @@ check_plugin_influxdb2_freshness = CheckPlugin(
     check_function=check_influxdb2_freshness,
     check_default_parameters={"data_age": DEFAULT_LEVELS},
     check_ruleset_name="influxdb2_freshness",
+)
+
+check_plugin_influxdb2_freshness_collector = CheckPlugin(
+    name="influxdb2_freshness_collector",
+    sections=["influxdb2_freshness"],
+    service_name="InfluxDB Freshness Collector",
+    discovery_function=discover_influxdb2_freshness_collector,
+    check_function=check_influxdb2_freshness_collector,
 )

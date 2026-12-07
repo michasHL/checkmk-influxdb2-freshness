@@ -92,14 +92,34 @@ def test_scope_error_applies_to_discovered_items() -> None:
     assert _states(_run("anything", section)) == [State.UNKNOWN]
 
 
-def test_global_config_problem_warns_on_healthy_items() -> None:
+def _collector(section) -> list:
+    return list(check.check_influxdb2_freshness_collector(section))
+
+
+def test_global_config_problem_shows_on_collector_not_on_healthy_items() -> None:
     section = _section(
         {"scope": "", "error": "Invalid check b/x", "error_kind": "config"},
         _series("b a", last_timestamp=NOW),
     )
-    results = _run("b a", section)
-    assert State.WARN in _states(results)
-    assert any("Invalid check b/x" in r.summary for r in results if isinstance(r, Result))
+    assert _states(_run("b a", section)) == [State.OK]
+    results = _collector(section)
+    assert _states(results) == [State.UNKNOWN, State.OK]
+    assert results[0].summary == "Invalid check b/x"
+
+
+def test_collector_reports_failures_without_any_series() -> None:
+    section = _section(
+        {"scope": "b", "lookback": "-7d", "error": "HTTP 404 bucket not found"},
+        {"scope": "c", "lookback": "-7d"},
+        {"scope": "d", "lookback": "-7d"},
+        _series("d x", last_timestamp=NOW, error="Item is produced twice", error_kind="config"),
+    )
+    assert list(check.discover_influxdb2_freshness_collector(section)) == [check.Service()]
+    results = _collector(section)
+    assert _states(results) == [State.CRIT, State.WARN, State.OK]
+    assert results[0].summary == "b: HTTP 404 bucket not found"
+    assert results[1].summary == "c: no tag values within lookback window (-7d)"
+    assert results[2].summary == "1 series, 1 with errors (see their services)"
 
 
 def test_parser_is_robust_against_garbage() -> None:
@@ -117,7 +137,7 @@ def test_parser_is_robust_against_garbage() -> None:
     )
     assert set(section.series) == {"b s", "b n", "b nan"}
     assert _states(_run("b s", section)) == [State.UNKNOWN]
-    assert _states(_run("b n", section)) == [State.WARN, State.UNKNOWN]
+    assert _states(_run("b n", section)) == [State.UNKNOWN]
     assert _states(_run("b nan", section)) == [State.UNKNOWN]
 
 

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import csv
 import datetime as dt
+import http.client
 import io
 import json
 import os
@@ -83,6 +84,20 @@ def validate_url(value: object) -> str:
     if parts.username or parts.password:
         raise ConfigError("InfluxDB URL must not contain credentials")
     return url
+
+
+def validate_token(value: object) -> str:
+    if not isinstance(value, str) or not value:
+        raise ConfigError("InfluxDB API token is empty")
+    if any(ord(c) <= 32 or ord(c) == 127 for c in value):
+        # Rejected early: http.client would echo the whole header in its error.
+        raise ConfigError("InfluxDB API token contains whitespace or control characters")
+    return value
+
+
+def redact(text: str, secret: str) -> str:
+    """Remove the token from diagnostics before they reach the agent output."""
+    return text.replace(secret, "***") if len(secret) >= 4 else text
 
 
 def validate_timeout(value: object) -> float:
@@ -190,14 +205,32 @@ def make_ssl_context(verify: bool = True, ca_bundle: str | None = None) -> ssl.S
         raise ConfigError(f"Cannot load CA bundle {ca_bundle!r}: {exc}") from None
 
 
-def _http_error_message(exc: urllib.error.HTTPError) -> str:
+def _http_error_message(exc: urllib.error.HTTPError, token: str) -> str:
     detail = ""
     try:
         raw = exc.read(4096).decode("utf-8", errors="replace")
-        detail = str(json.loads(raw).get("message") or "")
+        detail = redact(str(json.loads(raw).get("message") or ""), token)
     except Exception:  # noqa: BLE001 - the HTTP status alone is still useful
         pass
     return f"HTTP {exc.code} {exc.reason}" + (f": {shorten(detail)}" if detail else "")
+
+
+def _read_body(resp: Any) -> bytes:
+    """Read the whole response, bounded, and refuse bodies cut off early."""
+    chunks: list[bytes] = []
+    size = 0
+    while True:
+        chunk = resp.read(65536)
+        if not chunk:
+            break
+        size += len(chunk)
+        if size > MAX_RESPONSE_BYTES:
+            raise FreshnessError("InfluxDB response too large")
+        chunks.append(chunk)
+    # http.client leaves "length" > 0 when the peer closes before Content-Length.
+    if getattr(resp, "length", None):
+        raise FreshnessError("InfluxDB response was truncated")
+    return b"".join(chunks)
 
 
 def query_flux(
@@ -208,6 +241,7 @@ def query_flux(
     timeout: float = DEFAULT_TIMEOUT,
     ssl_context: ssl.SSLContext | None = None,
 ) -> list[dict[str, str]]:
+    token = validate_token(token)
     endpoint = f"{url.rstrip('/')}/api/v2/query?{urllib.parse.urlencode({'org': org})}"
     req = urllib.request.Request(
         endpoint,
@@ -225,15 +259,24 @@ def query_flux(
     opener = urllib.request.build_opener(*handlers)
     try:
         with opener.open(req, timeout=timeout) as resp:
-            body = resp.read(MAX_RESPONSE_BYTES + 1)
+            body = _read_body(resp)
+    except FreshnessError as exc:
+        raise type(exc)(redact(str(exc), token)) from None
     except urllib.error.HTTPError as exc:
-        raise FreshnessError(f"InfluxDB query failed: {_http_error_message(exc)}") from None
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
-        reason = getattr(exc, "reason", exc)
-        raise FreshnessError(f"InfluxDB query failed: {shorten(str(reason))}") from None
-    if len(body) > MAX_RESPONSE_BYTES:
-        raise FreshnessError("InfluxDB response too large")
-    return parse_flux_csv(body.decode("utf-8", errors="replace"))
+        raise FreshnessError(f"InfluxDB query failed: {_http_error_message(exc, token)}") from None
+    except (
+        urllib.error.URLError,
+        http.client.HTTPException,
+        TimeoutError,
+        OSError,
+        ValueError,
+    ) as exc:
+        reason = redact(str(getattr(exc, "reason", exc)), token)
+        raise FreshnessError(f"InfluxDB query failed: {shorten(reason)}") from None
+    try:
+        return parse_flux_csv(body.decode("utf-8", errors="replace"))
+    except FreshnessError as exc:
+        raise FreshnessError(redact(str(exc), token)) from None
 
 
 def normalize_check(raw: object) -> dict[str, Any]:
@@ -295,24 +338,18 @@ def collect(
     """Run all checks; every problem ends up as an error record, never as silence."""
     now = time.time() if now is None else now
     records: list[dict[str, Any]] = []
-    owner: dict[str, str] = {}
+    producers: dict[str, list[str]] = {}
 
     def emit(record: dict[str, Any], origin: str) -> None:
-        item = record["item"]
-        if item in owner and owner[item] != origin:
-            record = {
-                **record,
-                "error": f"Item is produced by more than one check ({owner[item]} and "
-                f"{origin}); set a distinct item_prefix",
-                "error_kind": "config",
-            }
-        owner.setdefault(item, origin)
+        origins = producers.setdefault(record["item"], [])
+        if origin not in origins:
+            origins.append(origin)
         records.append(record)
 
     if not checks:
         return [scope_error("", "No checks configured")]
 
-    for raw in checks:
+    for number, raw in enumerate(checks, 1):
         try:
             chk = normalize_check(raw)
         except ConfigError as exc:
@@ -320,7 +357,11 @@ def collect(
             continue
 
         prefix, measurement, tag_key = chk["item_prefix"], chk["measurement"], chk["tag_key"]
-        origin = f"{chk['bucket']}/{measurement}"
+        # One origin per configured check, so two checks on the same measurement
+        # with different tag keys still count as two producers.
+        origin = f"check {number} ({chk['bucket']}/{measurement}" + (
+            f" by {tag_key})" if tag_key else ")"
+        )
         base = {
             "bucket": chk["bucket"],
             "measurement": measurement,
@@ -377,6 +418,16 @@ def collect(
                 record["error"] = f"Cannot parse InfluxDB timestamp {shorten(ts_str, 60)!r}"
                 record["error_kind"] = "query"
             emit(record, origin)
+
+    # Mark every record of a shared item, so no emission order can hide one.
+    for record in records:
+        origins = producers.get(record.get("item", ""), [])
+        if len(origins) > 1:
+            record["error"] = (
+                f"Item is produced by more than one check ({', '.join(origins)}); "
+                "set a distinct item_prefix"
+            )
+            record["error_kind"] = "config"
     return records
 
 
@@ -394,16 +445,48 @@ DEFAULT_CLI_CONFIGS = "/root/.influxdbv2/configs"
 DEFAULT_URL = "http://127.0.0.1:8086"
 
 
-def _read_secret_file(path: pathlib.Path, what: str) -> str:
-    """Read a file that holds a token; refuse files every local user can read."""
+def _read_trusted_file(path: pathlib.Path, what: str) -> tuple[str, os.stat_result]:
+    """Read a file the plugin trusts for URLs or tokens.
+
+    The plugin runs as root, so a file another account can change could send a
+    token to a host of that account's choosing. The checks use the open file
+    descriptor, so the file cannot be swapped between check and read.
+    """
     try:
-        st = path.stat()
-        text = path.read_text(encoding="utf-8")
+        with path.open("rb") as handle:
+            st = os.fstat(handle.fileno())
+            if not stat.S_ISREG(st.st_mode):
+                raise ConfigError(f"{what} {str(path)!r} is not a regular file")
+            if st.st_uid not in (0, os.geteuid()):
+                raise ConfigError(f"{what} {str(path)!r} must be owned by root")
+            if st.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+                raise ConfigError(
+                    f"{what} {str(path)!r} is writable by group or others; run chmod 600 on it"
+                )
+            text = handle.read().decode("utf-8")
     except OSError as exc:
         raise ConfigError(f"Cannot read {what} {str(path)!r}: {exc.strerror or exc}") from None
+    except UnicodeDecodeError:
+        raise ConfigError(f"{what} {str(path)!r} is not valid UTF-8") from None
+    return text, st
+
+
+def _read_secret_file(path: pathlib.Path, what: str) -> str:
+    """Read a file that holds a token; also refuse files every local user can read."""
+    text, st = _read_trusted_file(path, what)
     if st.st_mode & stat.S_IROTH:
         raise ConfigError(f"{what} {str(path)!r} is world-readable; run chmod 600 on it")
     return text
+
+
+def _origin(url: str) -> tuple[str, str, int | None]:
+    parts = urllib.parse.urlsplit(url)
+    scheme = parts.scheme.lower()
+    try:
+        port = parts.port or {"http": 80, "https": 443}.get(scheme)
+    except ValueError:
+        port = None
+    return scheme, (parts.hostname or "").lower(), port
 
 
 def parse_influx_cli_configs(path: pathlib.Path) -> dict[str, str]:
@@ -442,7 +525,9 @@ def _optional_str(cfg: dict[str, Any], key: str) -> str:
     return value.strip()
 
 
-def records_from_config(cfg: object, cfg_path: pathlib.Path) -> list[dict[str, Any]]:
+def records_from_config(
+    cfg: object, cfg_path: pathlib.Path, cfg_mode: int = 0o600
+) -> list[dict[str, Any]]:
     try:
         if not isinstance(cfg, dict):
             raise ConfigError("Config must be a JSON object")
@@ -450,7 +535,7 @@ def records_from_config(cfg: object, cfg_path: pathlib.Path) -> list[dict[str, A
         org = _optional_str(cfg, "org")
         token = _optional_str(cfg, "token")
         if token:
-            if cfg_path.stat().st_mode & stat.S_IROTH:
+            if cfg_mode & stat.S_IROTH:
                 raise ConfigError(f"{str(cfg_path)!r} holds a token and is world-readable")
         elif _optional_str(cfg, "token_file"):
             token = _read_secret_file(pathlib.Path(cfg["token_file"]), "token_file").strip()
@@ -459,6 +544,13 @@ def records_from_config(cfg: object, cfg_path: pathlib.Path) -> list[dict[str, A
             cli = parse_influx_cli_configs(
                 pathlib.Path(_optional_str(cfg, "influx_configs_path") or DEFAULT_CLI_CONFIGS)
             )
+            cli_url = cli.get("url", "") or DEFAULT_URL
+            if not token and cli.get("token") and url and _origin(url) != _origin(cli_url):
+                # The profile token belongs to the profile's server, not to this URL.
+                raise ConfigError(
+                    f"The influx CLI profile token is for {cli_url!r}, not {url!r}; "
+                    "set 'token_file' for this URL"
+                )
             url = url or cli.get("url", "")
             org = org or cli.get("org", "")
             token = token or cli.get("token", "")
@@ -467,6 +559,7 @@ def records_from_config(cfg: object, cfg_path: pathlib.Path) -> list[dict[str, A
             raise ConfigError("No organization: set 'org' or use an influx CLI profile")
         if not token:
             raise ConfigError("No API token: set 'token_file' or use an influx CLI profile")
+        token = validate_token(token)
 
         lookback = validate_lookback(cfg.get("lookback") or DEFAULT_LOOKBACK)
         timeout = validate_timeout(cfg.get("timeout_seconds", DEFAULT_TIMEOUT))
@@ -502,11 +595,14 @@ def main() -> int:
     if not cfg_path.exists():
         return 0
     try:
-        cfg: object = json.loads(cfg_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
+        text, st = _read_trusted_file(cfg_path, "Config")
+        cfg: object = json.loads(text)
+    except ConfigError as exc:
+        records = [scope_error("", str(exc))]
+    except ValueError as exc:
         records = [scope_error("", f"Cannot load {str(cfg_path)!r}: {exc}")]
     else:
-        records = records_from_config(cfg, cfg_path)
+        records = records_from_config(cfg, cfg_path, st.st_mode)
     sys.stdout.write("\n".join(render_section(records)) + "\n")
     return 0
 

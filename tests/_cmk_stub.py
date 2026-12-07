@@ -181,6 +181,7 @@ def ensure_cmk_server_side_calls_v1() -> None:
         "Secret": Secret,
         "HostConfig": HostConfig,
         "IPv4Config": IPConfig,
+        "IPv6Config": IPConfig,
         "SpecialAgentCommand": SpecialAgentCommand,
         "SpecialAgentConfig": SpecialAgentConfig,
     }.items():

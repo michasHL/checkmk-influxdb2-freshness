@@ -10,7 +10,7 @@ import sys
 import types
 
 import pytest
-from cmk.server_side_calls.v1 import HostConfig, IPv4Config, Secret
+from cmk.server_side_calls.v1 import HostConfig, IPv4Config, IPv6Config, Secret
 from conftest import PLUGINS
 from influxdb2_freshness.server_side_calls.special_agent import special_agent_influxdb2_freshness
 from influxdb2_freshness.special_agent import agent_influxdb2_freshness as agent
@@ -176,6 +176,31 @@ def test_server_side_call_url_override() -> None:
     (command,) = special_agent_influxdb2_freshness(params, host)
     args = command.command_arguments
     assert args[args.index("--url") + 1] == "https://influx.example.com"
+
+
+@pytest.mark.parametrize("lookback", [None, "-7d", "-1h30m"])
+def test_server_side_call_arguments_parse_in_the_agent(lookback: str | None) -> None:
+    params = {
+        "org": "o",
+        "token": Secret(3),
+        "checks": [{"bucket": "b", "measurement": "m"}],
+        **({"lookback": lookback} if lookback else {}),
+    }
+    host = HostConfig(name="h", primary_ip_config=IPv4Config(address="192.0.2.1"))
+    (command,) = special_agent_influxdb2_freshness(params, host)
+    argv = ["3:/store" if isinstance(a, Secret) else a for a in command.command_arguments]
+    args = agent.parse_args(argv)
+    assert args.lookback == (lookback or "-7d")
+    assert args.token_id == "3:/store"
+
+
+def test_server_side_call_brackets_ipv6_addresses() -> None:
+    params = {"org": "o", "token": Secret(1), "checks": [{"bucket": "b", "measurement": "m"}]}
+    host = HostConfig(name="h", primary_ip_config=IPv6Config(address="2001:db8::10"))
+    (command,) = special_agent_influxdb2_freshness(params, host)
+    args = command.command_arguments
+    assert args[args.index("--url") + 1] == "http://[2001:db8::10]:8086"
+    agent.validate_url(args[args.index("--url") + 1])
 
 
 def test_lookback_regex_matches_agent_validation() -> None:

@@ -90,6 +90,24 @@ class MockInfluxDB:
                 if parts.path == "/redirect/api/v2/query":
                     self._send(307, "", "text/plain", {"Location": f"{mock.url}/api/v2/query"})
                     return
+                if parts.path == "/echo/api/v2/query":
+                    # A proxy that copies the Authorization header into its error.
+                    auth = self.headers.get("Authorization")
+                    self._send(401, json.dumps({"message": f"rejected {auth}"}), "application/json")
+                    return
+                if parts.path in ("/truncated/api/v2/query", "/interrupted/api/v2/query"):
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/csv")
+                    if parts.path.startswith("/truncated"):
+                        self.send_header("Content-Length", "1000")
+                        body = b",result,table,_time\r\n"
+                    else:
+                        self.send_header("Transfer-Encoding", "chunked")
+                        body = b"100\r\n,result,table,_time\r\n"
+                    self.end_headers()
+                    self.wfile.write(body)
+                    self.close_connection = True
+                    return
                 if self.headers.get("Authorization") != f"Token {mock.token}":
                     msg = json.dumps({"code": "unauthorized", "message": "unauthorized access"})
                     self._send(401, msg, "application/json")

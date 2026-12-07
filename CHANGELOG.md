@@ -16,7 +16,8 @@ First public release. The package was used privately as version 1.0.0 before and
 - Agent output contains one scope line per tag-based check. A tag value that was discovered before and no longer has data within the lookback window goes CRIT with "No data received within lookback window" instead of disappearing.
 - A check without a tag key reports CRIT when the measurement has no data within the lookback window. In 1.0.0 the service vanished.
 - Error kinds. Query and HTTP errors are CRIT. Configuration errors and unreadable agent output are UNKNOWN.
-- Both collectors report two checks that produce the same service name as a configuration error.
+- `InfluxDB Freshness Collector` service. It shows configuration and query problems that no freshness service exists for yet, for example a failed tag query on a new host.
+- Both collectors report two checks that produce the same service name as a configuration error, also when both checks use the same measurement with different tag keys. Every affected record carries the error.
 - Examples for the agent plugin config, a read-only token script and the Flux query.
 - CI runs both collectors against real InfluxDB 2.7 and 2.10 servers. It installs the MKP in Checkmk 2.4 and 2.5 containers and runs the special agent with a token from the password store.
 
@@ -25,12 +26,19 @@ First public release. The package was used privately as version 1.0.0 before and
 - The special agent and the agent plugin share one query implementation. A unit test checks that both copies are identical.
 - The Flux query uses `last()` per series before grouping, so InfluxDB reads less data.
 - The agent plugin reads the `influx` CLI profile only when the JSON config has no URL, organization or token.
+- A configuration problem in one check no longer turns the healthy freshness services WARN. The collector service reports it instead.
 
 ### Fixed
 - Bucket, measurement and tag key are escaped as Flux strings. A name with `"` or `${` no longer breaks the query.
 - The lookback must be a negative Flux duration such as `-7d`. Setup rejects other values.
 - Neither collector follows HTTP redirects, so the token is only sent to the configured URL.
 - The agent plugin refuses a token in a file that every local user can read.
+- The agent plugin refuses a config file, token file or CLI profile that is not owned by root or that group or others can write.
+- The agent plugin sends a CLI profile token only to the server of that profile.
+- The special agent rule passes the lookback as `--lookback=-7d`. As two arguments, argparse read `-7d` as an option and the agent failed.
+- The special agent puts IPv6 host addresses in brackets in the URL.
+- A token with whitespace or control characters is a configuration error. Error messages from InfluxDB or a proxy have the token replaced by `***`.
+- A response that ends early is a query error for that check. Before, it aborted the whole collector run.
 - The agent plugin no longer crashes when it cannot read `/root/.influxdbv2/configs`.
 - Timestamps with 1 to 9 fraction digits parse on Python 3.8 to 3.10.
 - Responses larger than 16 MiB are rejected.

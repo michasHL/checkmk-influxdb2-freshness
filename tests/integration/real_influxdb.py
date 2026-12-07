@@ -150,7 +150,9 @@ def main() -> int:
         token_file.write_text(TOKEN)
         token_file.chmod(0o600)
         cfg = {"url": url, "org": ORG, "token_file": str(token_file), "checks": CHECKS}
-        pathlib.Path(tmp, "influxdb2_freshness.json").write_text(json.dumps(cfg))
+        cfg_file = pathlib.Path(tmp, "influxdb2_freshness.json")
+        cfg_file.write_text(json.dumps(cfg))
+        cfg_file.chmod(0o600)  # the plugin refuses a config others can write
         out = subprocess.run(
             [os.environ.get("PLUGIN_PYTHON", sys.executable), str(AGENT_PLUGIN)],
             env={**os.environ, "MK_CONFDIR": tmp},

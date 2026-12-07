@@ -1,0 +1,19 @@
+title: InfluxDB 2.x: Data Freshness Collector
+agents: linux
+catalog: app/databases
+license: GPLv2
+distribution: influxdb2_freshness
+description:
+ This check reports whether the InfluxDB 2.x freshness collector, the
+ special agent or the agent plugin {mk_influxdb2_freshness}, could read
+ its configuration and run every Flux query.
+
+ It shows problems that no freshness service exists for yet. A failed
+ query of a tag-based check is {CRIT}. A configuration error, for example
+ an invalid check or a missing token, is {UNKNOWN}. A tag-based check
+ that found no tag values within the lookback window is {WARN}.
+ Otherwise the service is {OK} and shows the number of series.
+
+discovery:
+ One service is created on every host that sends the
+ {influxdb2_freshness} section.

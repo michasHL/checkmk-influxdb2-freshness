@@ -67,11 +67,13 @@ def _commands_function(
     params: _Params,
     host_config: HostConfig,
 ) -> Iterable[SpecialAgentCommand]:
-    url = (
-        params.url_override
-        if params.url_override
-        else f"{params.protocol}://{host_config.primary_ip_config.address}:{params.port}"
-    )
+    if params.url_override:
+        url = params.url_override
+    else:
+        address = host_config.primary_ip_config.address
+        # Checkmk passes IPv6 literals without brackets.
+        host = f"[{address}]" if ":" in address else address
+        url = f"{params.protocol}://{host}:{params.port}"
 
     args: list[str | Secret] = [
         "--url",
@@ -82,8 +84,8 @@ def _commands_function(
         # command line instead of the token (MON-12).
         "--token-id",
         params.token,
-        "--lookback",
-        params.lookback,
+        # One argument: argparse would read a separate "-7d" as an option.
+        f"--lookback={params.lookback}",
         "--timeout",
         str(params.timeout),
     ]

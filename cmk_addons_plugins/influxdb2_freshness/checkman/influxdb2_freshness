@@ -20,6 +20,8 @@ description:
  A failed query, for example a wrong token or a missing bucket, is {CRIT}.
  A configuration error, for example an invalid lookback or two checks with
  the same service name, is {UNKNOWN}.
+ Problems with other checks do not change this service. The service
+ {InfluxDB Freshness Collector} reports them.
 
 item:
  The item prefix, or the bucket name if no prefix is set, followed by the

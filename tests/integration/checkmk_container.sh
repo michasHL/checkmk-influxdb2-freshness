@@ -32,8 +32,9 @@ print(f"Imported {len(imported)} modules: {imported}")
 PY
 
 su - ci -c "python3 -" <<'PY'
-# Store a token in the real password store, then run the installed special agent
-# with --token-id against the mock InfluxDB (which checks the token).
+# Store a token in the real password store, build the command with the real
+# server_side_calls API and run the installed special agent with it against the
+# mock InfluxDB (which checks the token).
 import json
 import pathlib
 import subprocess
@@ -42,7 +43,11 @@ import sys
 sys.path.insert(0, "/work/tests")
 from mock_influxdb import MockInfluxDB
 
+from cmk.server_side_calls.v1 import HostConfig, IPv4Config, Secret
 from cmk.utils import password_store
+from cmk_addons.plugins.influxdb2_freshness.server_side_calls.special_agent import (
+    special_agent_influxdb2_freshness,
+)
 
 token = "token-from-password-store"
 store = pathlib.Path.home() / "tmp/ci_password_store"
@@ -53,16 +58,27 @@ agent = (
     / "local/lib/python3/cmk_addons/plugins/influxdb2_freshness/libexec/agent_influxdb2_freshness"
 )
 data = {"power": [["site-a", "2026-01-01T10:00:00Z"]]}
-check = json.dumps({"bucket": "b", "measurement": "power", "tag_key": "id"})
 with MockInfluxDB(token, "demo", data) as mock:
-    argv = [str(agent), "--url", mock.url, "--org", "demo",
-            "--token-id", f"influx_ci:{store}", "--check", check]
+    params = {
+        "protocol": "http",
+        "port": int(mock.url.rsplit(":", 1)[1]),
+        "org": "demo",
+        "token": Secret(1),
+        "checks": [{"bucket": "b", "measurement": "power", "tag_key": "id"}],
+    }
+    host = HostConfig(name="ci", ipv4_config=IPv4Config(address="127.0.0.1"))
+    (command,) = special_agent_influxdb2_freshness(params, host)
+    argv = [str(agent)] + [
+        f"influx_ci:{store}" if isinstance(arg, Secret) else arg
+        for arg in command.command_arguments
+    ]
     out = subprocess.run(argv, capture_output=True, text=True, check=True).stdout
 print(out)
 records = [json.loads(line) for line in out.splitlines()[1:]]
 series = [r for r in records if r.get("item") == "b site-a"]
 assert series and "error" not in series[0], records
 assert series[0]["last_time_iso"] == "2026-01-01T10:00:00Z", records
+assert series[0]["lookback"] == "-7d", records
 assert token not in out
 print("Password store round trip OK")
 PY
