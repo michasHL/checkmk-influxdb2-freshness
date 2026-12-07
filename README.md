@@ -180,6 +180,7 @@ A line with `scope` marks a tag-based check that ran. It lets the check report a
 | `HTTP 401 Unauthorized` | The token is wrong or was deleted. |
 | `HTTP 404 ... could not find bucket` | The bucket name is wrong, or the token cannot read that bucket. |
 | `HTTP 404 ... organization name ... not found` | The organization name does not match. Use the exact name or the ID. |
+| `InfluxDB answered with something other than Flux CSV` | A proxy or login page answered instead of InfluxDB. Check the URL and the reverse proxy. |
 | `HTTP 3xx redirect` | The agent does not follow redirects, because it would send the token to the new location. Set the final URL, usually `https://`. |
 | `certificate verify failed` | Set `ca_bundle` (agent plugin) or use a trusted certificate. For a lab setup you can turn off certificate checks. |
 | `Cannot read API token from password store` | The password was deleted or renamed in Setup. Edit the rule and pick the password again. |

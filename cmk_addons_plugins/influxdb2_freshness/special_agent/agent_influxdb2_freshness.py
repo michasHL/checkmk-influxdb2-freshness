@@ -184,13 +184,21 @@ def parse_flux_csv(body: str) -> list[dict[str, str]]:
     """Parse (annotated or plain) Flux CSV; raise if the result is an error table."""
     rows: list[dict[str, str]] = []
     header: list[str] | None = None
-    for parsed in csv.reader(io.StringIO(body)):
+    try:
+        parsed_rows = list(csv.reader(io.StringIO(body)))
+    except csv.Error:
+        # For example a field over the csv module's 128 KiB limit.
+        raise FreshnessError("Malformed Flux CSV response from InfluxDB") from None
+    for parsed in parsed_rows:
         if not parsed or all(not cell for cell in parsed):
             header = None
             continue
         if parsed[0].startswith("#"):
             continue
         if header is None:
+            if not {"result", "table"} <= set(parsed) and "error" not in parsed:
+                # For example an HTML login page from a proxy, sent with HTTP 200.
+                raise FreshnessError("InfluxDB answered with something other than Flux CSV")
             header = parsed
             continue
         if len(parsed) != len(header):

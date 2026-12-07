@@ -185,13 +185,21 @@ def parse_flux_csv(body: str) -> list[dict[str, str]]:
     """Parse (annotated or plain) Flux CSV; raise if the result is an error table."""
     rows: list[dict[str, str]] = []
     header: list[str] | None = None
-    for parsed in csv.reader(io.StringIO(body)):
+    try:
+        parsed_rows = list(csv.reader(io.StringIO(body)))
+    except csv.Error:
+        # For example a field over the csv module's 128 KiB limit.
+        raise FreshnessError("Malformed Flux CSV response from InfluxDB") from None
+    for parsed in parsed_rows:
         if not parsed or all(not cell for cell in parsed):
             header = None
             continue
         if parsed[0].startswith("#"):
             continue
         if header is None:
+            if not {"result", "table"} <= set(parsed) and "error" not in parsed:
+                # For example an HTML login page from a proxy, sent with HTTP 200.
+                raise FreshnessError("InfluxDB answered with something other than Flux CSV")
             header = parsed
             continue
         if len(parsed) != len(header):
@@ -532,6 +540,29 @@ def _origin(url: str) -> tuple[str, str, int | None]:
     return scheme, host, {"http": 80, "https": 443}[scheme] if port is None else port
 
 
+_TOML_ESCAPES = {"b": "\b", "t": "\t", "n": "\n", "f": "\f", "r": "\r", '"': '"', "\\": "\\"}
+
+
+def _toml_string(value: str) -> str:
+    """Decode a TOML string value as the influx CLI writes it."""
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] == "'":
+        return value[1:-1]  # literal string: no escapes
+    if len(value) >= 2 and value[0] == value[-1] == '"':
+
+        def unescape(match: re.Match[str]) -> str:
+            esc = match.group(1)
+            if esc[0] in "uU":
+                try:
+                    return chr(int(esc[1:], 16))
+                except ValueError:
+                    raise ConfigError("influx CLI configs: invalid unicode escape") from None
+            return _TOML_ESCAPES[esc]
+
+        return re.sub(r'\\(u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|[btnfr"\\])', unescape, value[1:-1])
+    return value
+
+
 def parse_influx_cli_configs(path: pathlib.Path) -> dict[str, str]:
     """Return the active (or first) profile of an influx CLI configs file."""
     try:
@@ -552,7 +583,7 @@ def parse_influx_cli_configs(path: pathlib.Path) -> dict[str, str]:
             continue
         if current is not None and "=" in line:
             key, value = line.split("=", 1)
-            profiles[current][key.strip()] = value.strip().strip('"').strip("'")
+            profiles[current][key.strip()] = _toml_string(value)
     for profile in profiles.values():
         if profile.get("active", "").lower() == "true":
             return profile

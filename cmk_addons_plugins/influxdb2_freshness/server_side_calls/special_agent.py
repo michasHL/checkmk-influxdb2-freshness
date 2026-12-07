@@ -78,8 +78,8 @@ def _commands_function(
     args: list[str | Secret] = [
         "--url",
         url,
-        "--org",
-        params.org,
+        # One argument: an organization name may start with "-".
+        f"--org={params.org}",
         # Passing the Secret itself makes Checkmk put "<id>:<store file>" on the
         # command line instead of the token (MON-12).
         "--token-id",

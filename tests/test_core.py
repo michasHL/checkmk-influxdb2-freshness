@@ -130,6 +130,18 @@ def test_parse_flux_csv_raises_on_error_table(core) -> None:
         core.parse_flux_csv(body)
 
 
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        ("<html><body>Please log in</body></html>\n", "something other than Flux CSV"),
+        (",result,table,_time,x\r\n,,0,2026-01-01T00:00:00Z," + "a" * 200_000, "Malformed"),
+    ],
+)
+def test_parse_flux_csv_rejects_non_flux_responses(core, body: str, message: str) -> None:
+    with pytest.raises(core.FreshnessError, match=message):
+        core.parse_flux_csv(body)
+
+
 def test_parse_flux_csv_raises_on_malformed_rows(core) -> None:
     with pytest.raises(core.FreshnessError):
         core.parse_flux_csv(",result,table,_time\r\n,,0\r\n")

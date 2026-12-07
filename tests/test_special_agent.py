@@ -178,10 +178,10 @@ def test_server_side_call_url_override() -> None:
     assert args[args.index("--url") + 1] == "https://influx.example.com"
 
 
-@pytest.mark.parametrize("lookback", [None, "-7d", "-1h30m"])
-def test_server_side_call_arguments_parse_in_the_agent(lookback: str | None) -> None:
+@pytest.mark.parametrize(("lookback", "org"), [(None, "o"), ("-7d", "-ops"), ("-1h30m", "o")])
+def test_server_side_call_arguments_parse_in_the_agent(lookback: str | None, org: str) -> None:
     params = {
-        "org": "o",
+        "org": org,
         "token": Secret(3),
         "checks": [{"bucket": "b", "measurement": "m"}],
         **({"lookback": lookback} if lookback else {}),
@@ -191,6 +191,7 @@ def test_server_side_call_arguments_parse_in_the_agent(lookback: str | None) -> 
     argv = ["3:/store" if isinstance(a, Secret) else a for a in command.command_arguments]
     args = agent.parse_args(argv)
     assert args.lookback == (lookback or "-7d")
+    assert args.org == org
     assert args.token_id == "3:/store"
 
 

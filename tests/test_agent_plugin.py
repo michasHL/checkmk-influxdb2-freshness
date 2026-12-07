@@ -28,6 +28,22 @@ def _secret(path, text: str, mode: int = 0o600):
     return path
 
 
+def test_cli_profile_decodes_toml_strings(tmp_path, plugin) -> None:
+    configs = _secret(
+        tmp_path / "configs",
+        "[default]\n"
+        '  url = "http://127.0.0.1:8086"\n'
+        '  token = "tok\\\\en"\n'
+        '  org = "a\\"b \\u00e4"\n'
+        "  active = true\n"
+        "[other]\n"
+        "  org = 'lit\\eral'\n",
+    )
+    profile = plugin.parse_influx_cli_configs(configs)
+    assert (profile["token"], profile["org"]) == ("tok\\en", 'a"b \u00e4')
+    assert plugin._toml_string("'lit\\eral'") == "lit\\eral"
+
+
 def _run_plugin(conf_dir) -> list[dict]:
     env = {**os.environ, "MK_CONFDIR": str(conf_dir)}
     out = subprocess.run(

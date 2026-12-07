@@ -46,6 +46,9 @@ First public release. An unpublished private build used the same name and versio
 - The agent plugin no longer crashes when it cannot read `/root/.influxdbv2/configs`.
 - Timestamps with 1 to 9 fraction digits parse on Python 3.8 to 3.10.
 - Responses larger than 16 MiB are rejected.
+- A response that is not Flux CSV, for example an HTML login page sent with HTTP 200, and a CSV field over 128 KiB are query errors for that check. Before, the first counted as an empty result and the second aborted the whole run.
+- The special agent rule passes the organization as `--org=<value>`, so a name that starts with `-` works.
+- The agent plugin decodes TOML escapes in the `influx` CLI profile, for example `\"` in an organization name.
 
 [Unreleased]: https://github.com/michasHL/checkmk-influxdb2-freshness/compare/v1.0.0...HEAD
 [1.0.0]: https://github.com/michasHL/checkmk-influxdb2-freshness/releases/tag/v1.0.0
