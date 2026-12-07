@@ -78,6 +78,9 @@ def validate_url(value: object) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ConfigError("InfluxDB URL is empty")
     url = value.strip()
+    if any(ord(c) <= 32 or ord(c) == 127 for c in url):
+        # http.client would reject it later with the whole URL in its error.
+        raise ConfigError("Invalid InfluxDB URL: contains whitespace or control characters")
     try:
         parts = urllib.parse.urlsplit(url)
         parts.port  # noqa: B018 - raises ValueError for a bad port
@@ -89,6 +92,8 @@ def validate_url(value: object) -> str:
     if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
         # Without the URL: a mistyped one can hold credentials outside the netloc.
         raise ConfigError("Invalid InfluxDB URL: must start with http:// or https://")
+    if parts.query or parts.fragment:
+        raise ConfigError("Invalid InfluxDB URL: must be a base URL without '?' or '#'")
     return url
 
 
@@ -280,6 +285,9 @@ def query_flux(
         raise type(exc)(redact(str(exc), token)) from None
     except urllib.error.HTTPError as exc:
         raise FreshnessError(f"InfluxDB query failed: {_http_error_message(exc, token)}") from None
+    except http.client.InvalidURL:
+        # Its message repeats the URL; validate_url() should already prevent this.
+        raise FreshnessError("InfluxDB query failed: invalid URL") from None
     except (
         urllib.error.URLError,
         http.client.HTTPException,
@@ -443,14 +451,20 @@ def collect(
             emit(record, origin)
 
     # Mark every record of a shared item, so no emission order can hide one.
-    for record in records:
-        origins = producers.get(record.get("item", ""), {})
+    messages: dict[str, str] = {}
+    for item, origins in producers.items():
         if len(origins) > 1:
-            labels = ", ".join(dict.fromkeys(origins.values()))
-            record["error"] = (
-                f"Item is produced more than once ({labels}); "
+            labels = list(dict.fromkeys(origins.values()))
+            text = ", ".join(labels[:3]) + (
+                f" and {len(labels) - 3} more" if len(labels) > 3 else ""
+            )
+            messages[item] = (
+                f"Item is produced more than once ({text}); "
                 "set a distinct item_prefix, or fix tag values that differ only in spaces"
             )
+    for record in records:
+        if record.get("item") in messages:
+            record["error"] = messages[record["item"]]
             record["error_kind"] = "config"
     return records
 
@@ -510,7 +524,7 @@ def _origin(url: str) -> tuple[str, str, int | None]:
     parts = urllib.parse.urlsplit(url)
     scheme = parts.scheme.lower()
     host = parts.hostname or ""
-    if "%" in host:
+    if ":" in host and "%" in host:
         # hostname lowercases the IPv6 zone too, but interface names are case-sensitive.
         zone = parts.netloc.rsplit("]", 1)[0].split("%", 1)[1]
         host = f"{host.split('%', 1)[0]}%{zone}"

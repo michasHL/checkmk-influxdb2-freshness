@@ -246,6 +246,17 @@ def test_tag_values_that_differ_only_in_spaces_collide_within_one_check(core) ->
     assert all("produced more than once" in r["error"] for r in west)
 
 
+def test_collision_message_is_bounded(core) -> None:
+    def fake_query(*_args, **_kw):
+        return [{"site": "w" + " " * n, "_time": "2026-01-01T00:00:00Z"} for n in range(50)]
+
+    checks = [{"bucket": "b", "measurement": "m", "tag_key": "site"}]
+    records = [r for r in _collect(core, "http://x", checks, query=fake_query) if "item" in r]
+    assert len(records) == 50
+    assert all(r["error"] == records[0]["error"] for r in records)
+    assert "and 47 more" in records[0]["error"] and len(records[0]["error"]) < 400
+
+
 @pytest.mark.parametrize("secret", ["*", "**", "***", "a*", "ab"])
 def test_redact_leaves_no_trace_of_any_token(core, secret: str) -> None:
     text = f"Token {secret} and a{secret}b *** aabb"
@@ -302,6 +313,9 @@ def test_scope_records_count_observed_tag_values(core) -> None:
         ("ftp://user:secretpw@x", "must not contain credentials"),
         ("https:/user:secretpw@x", "must start with http"),
         ("ftp://x/?token=secretpw", "must start with http"),
+        ("http://x/a b?token=secretpw", "whitespace or control characters"),
+        ("http://x/?token=secretpw", "without '\\?' or '#'"),
+        ("http://x/#secretpw", "without '\\?' or '#'"),
     ],
 )
 def test_bad_urls_are_config_errors_without_echoing_credentials(core, url, message) -> None:

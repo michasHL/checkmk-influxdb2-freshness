@@ -121,7 +121,7 @@ Without a config file the plugin prints nothing.
 
 | Key | Default | Meaning |
 | :--- | :--- | :--- |
-| `url` | from the CLI profile, else `http://127.0.0.1:8086` | InfluxDB base URL, `http://` or `https://` |
+| `url` | from the CLI profile, else `http://127.0.0.1:8086` | InfluxDB base URL, `http://` or `https://`, without `?` or `#` |
 | `org` | from the CLI profile | Organization name or ID |
 | `token_file` | none | File with the API token. The plugin refuses a file that every user can read. |
 | `token` | none | Token inline. The plugin refuses it if every user can read the config file. Prefer `token_file`. |

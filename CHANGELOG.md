@@ -38,7 +38,7 @@ First public release. The package was used privately as version 1.0.0 before and
 - The special agent rule passes the lookback as `--lookback=-7d`. As two arguments, argparse read `-7d` as an option and the agent failed.
 - The special agent puts IPv6 host addresses in brackets in the URL.
 - A token with whitespace or control characters is a configuration error. Error messages from InfluxDB or a proxy, including the HTTP reason phrase, have the token replaced by `***` before they are shortened.
-- A URL that cannot be parsed, for example with a bad port, is a configuration error. URL errors never repeat the URL, so a mistyped URL cannot leak credentials into agent output.
+- A URL that cannot be parsed, for example with a bad port, is a configuration error. A URL with whitespace, control characters, a query or a fragment is rejected too. URL errors never repeat the URL, so a mistyped URL cannot leak credentials into agent output.
 - Tag values that differ only in leading or trailing spaces produce one service name, so they are reported as a collision instead of overwriting each other, also within one check.
 - The collector service warns about a tag-based check whose query found nothing, also when other checks on the same bucket have data.
 - The agent plugin refuses a FIFO or device as config or token file without blocking on it.

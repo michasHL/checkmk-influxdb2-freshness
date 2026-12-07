@@ -185,12 +185,7 @@ def check_influxdb2_freshness_collector(section: Section) -> CheckResult:
         if scope.error:
             where = f"{scope.prefix}: " if scope.prefix else ""
             yield _error_result(f"{where}{scope.error}", scope.error_kind)
-        elif scope.observed == 0 or (
-            # Agents before 0.0.1 send no count; fall back to the item names.
-            scope.observed is None
-            and scope.prefix
-            and not any(item.startswith(f"{scope.prefix} ") for item in section.series)
-        ):
+        elif scope.observed == 0:
             yield Result(
                 state=State.WARN,
                 summary=f"{scope.prefix}: no tag values within lookback window ({scope.lookback})",

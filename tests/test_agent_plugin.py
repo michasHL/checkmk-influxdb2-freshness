@@ -187,6 +187,9 @@ def test_origin_keeps_zone_case_and_port_zero(plugin) -> None:
     assert plugin._origin("http://[fe80::1%lanA]:8086") == ("http", "fe80::1%lanA", 8086)
     assert plugin._origin("http://x:0") != plugin._origin("http://x")
     assert plugin._origin("HTTP://X") == ("http", "x", 80)
+    assert plugin._origin("https://influx%2Eexample") == plugin._origin(
+        "https://influx%2Eexample:443"
+    )
 
 
 def test_fifo_config_is_refused_without_hanging(tmp_path) -> None:
