@@ -212,37 +212,126 @@ def test_redirects_are_not_followed(core) -> None:
 
 def test_item_collisions_become_errors(core) -> None:
     checks = [
-        {"bucket": "b", "measurement": "power", "tag_key": "site"},
-        {"bucket": "b", "measurement": "energy", "tag_key": "site"},
+        {"bucket": "b", "measurement": "power"},
+        {"bucket": "b", "measurement": "power"},
         {"bucket": "b", "measurement": "energy", "tag_key": "site", "item_prefix": "b-energy"},
     ]
     with MockInfluxDB(TOKEN, "demo", DATA) as mock:
         records = _collect(core, mock.url, checks)
     items = [r for r in records if "item" in r]
-    collided = [r for r in items if r["item"] == "b site-a"]
+    collided = [r for r in items if r["item"] == "b power"]
     assert len(collided) == 2
     assert all("item_prefix" in r["error"] and r["error_kind"] == "config" for r in collided)
     assert any(r["item"] == "b-energy site-a" and "error" not in r for r in items)
 
 
-def test_collision_between_tag_keys_of_one_measurement(core) -> None:
-    rows = {
-        "site": [{"site": "west", "_time": "2020-01-01T00:00:00Z"}],
-        "region": [{"region": "west", "_time": "2026-01-01T00:00:00Z"}],
-    }
-
+def test_collision_between_tag_and_measurement_check(core) -> None:
     def fake_query(_url, _org, _token, flux, **_kw):
-        return rows["site" if '"site"' in flux else "region"]
+        if '"site"' in flux:
+            return [{"site": "west", "_time": "2020-01-01T00:00:00Z"}]
+        return [{"_time": "2026-01-01T00:00:00Z"}]
 
     checks = [
         {"bucket": "b", "measurement": "m", "tag_key": "site"},
-        {"bucket": "b", "measurement": "m", "tag_key": "region"},
+        {"bucket": "b", "measurement": "west"},
     ]
     records = _collect(core, "http://x", checks, query=fake_query)
     west = [r for r in records if r.get("item") == "b west"]
     assert len(west) == 2
-    expected = "check 1 (b/m by site = 'west'), check 2 (b/m by region = 'west')"
+    expected = "check 1 (b/m by site = 'west'), check 2 (b/west)"
     assert all(expected in r["error"] for r in west)
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "overlap"),
+    [("b", "b", True), ("b", "b west", True), ("b west", "b", True), ("b", "bw", False)],
+)
+def test_overlapping_tag_check_prefixes_are_config_errors(core, first, second, overlap) -> None:
+    queried = []
+
+    def fake_query(_url, _org, _token, flux, **_kw):
+        queried.append(flux)
+        return [{"site": "west", "_time": "2026-01-01T00:00:00Z"}]
+
+    checks = [
+        {"bucket": "b", "measurement": "m", "tag_key": "site", "item_prefix": first},
+        {"bucket": "b", "measurement": "n", "tag_key": "region", "item_prefix": second},
+        {"bucket": "c", "measurement": "m", "tag_key": "site"},
+    ]
+    records = _collect(core, "http://x", checks, query=fake_query)
+    errors = [r for r in records if r.get("error")]
+    if overlap:
+        assert [(r["scope"], r["error_kind"]) for r in errors] == [
+            (first, "config"),
+            (second, "config"),
+        ]
+        assert "overlaps tag check(s) 2" in errors[0]["error"]
+        assert len(queried) == 1
+    else:
+        assert errors == [] and len(queried) == 3
+
+
+def test_check_names_are_queried_as_written(core) -> None:
+    fluxes = []
+
+    def fake_query(_url, _org, _token, flux, **_kw):
+        fluxes.append(flux)
+        return [{" site ": "west ", "_time": "2026-01-01T00:00:00Z"}]
+
+    checks = [
+        {
+            "bucket": " b ",
+            "measurement": " power ",
+            "tag_key": " site ",
+            "expected_values": ["west "],
+        }
+    ]
+    records = _collect(core, "http://x", checks, query=fake_query)
+    assert 'from(bucket: " b ")' in fluxes[0]
+    assert 'r._measurement == " power "' in fluxes[0]
+    items = [r for r in records if "item" in r]
+    assert [(r["item"], r["tag_value"]) for r in items] == [("b west", "west ")]
+    assert "error" not in items[0]
+
+
+def test_reference_time_is_taken_after_the_query(core, monkeypatch) -> None:
+    clock = [1000.0]
+    monkeypatch.setattr(core.time, "time", lambda: clock[0])
+
+    def slow_query(*_args, **_kw):
+        clock[0] += 30
+        return [{"_time": "1970-01-01T00:10:00Z"}]
+
+    (record,) = core.collect(
+        url="http://x",
+        org="demo",
+        token=TOKEN,
+        checks=[{"bucket": "b", "measurement": "m"}],
+        lookback="-7d",
+        timeout=5,
+        ssl_context=None,
+        query=slow_query,
+    )
+    assert record["now"] == 1030.0
+
+
+def test_unparsable_timestamp_never_shows_the_token(core) -> None:
+    def fake_query(*_args, **_kw):
+        return [{"_time": f"bad {TOKEN}" + "x" * 100}]
+
+    (record,) = _collect(core, "http://x", [{"bucket": "b", "measurement": "m"}], query=fake_query)
+    assert record["last_time_iso"] is None
+    assert record["error_kind"] == "query" and "Cannot parse" in record["error"]
+    assert TOKEN not in json.dumps(record) and TOKEN[:8] not in json.dumps(record)
+
+
+def test_failed_measurement_check_adds_a_scope_record(core) -> None:
+    def failing(*_args, **_kw):
+        raise core.FreshnessError("HTTP 401")
+
+    records = _collect(core, "http://x", [{"bucket": "b", "measurement": "m"}], query=failing)
+    assert [r.get("item") for r in records] == ["b m", None]
+    assert records[1]["scope"] == "b" and records[1]["error"] == "HTTP 401"
 
 
 def test_tag_values_that_differ_only_in_spaces_collide_within_one_check(core) -> None:
@@ -290,13 +379,12 @@ def test_token_is_redacted_from_echoed_errors(core, path: str, token: str) -> No
 
 
 def test_items_that_differ_only_in_trailing_space_collide(core) -> None:
-    def fake_query(_url, _org, _token, flux, **_kw):
-        value = "west" if '"power"' in flux else "west "
-        return [{"site": value, "_time": "2026-01-01T00:00:00Z"}]
+    def fake_query(*_args, **_kw):
+        return [{"site": "west ", "_time": "2026-01-01T00:00:00Z"}]
 
     checks = [
         {"bucket": "b", "measurement": "power", "tag_key": "site"},
-        {"bucket": "b", "measurement": "energy", "tag_key": "site"},
+        {"bucket": "b", "measurement": "west"},
     ]
     records = _collect(core, "http://x", checks, query=fake_query)
     west = [r for r in records if "item" in r]
@@ -310,7 +398,13 @@ def test_scope_records_count_observed_tag_values(core) -> None:
 
     checks = [
         {"bucket": "b", "measurement": "power", "tag_key": "site"},
-        {"bucket": "b", "measurement": "energy", "tag_key": "site", "expected_values": ["x"]},
+        {
+            "bucket": "b",
+            "measurement": "energy",
+            "tag_key": "site",
+            "expected_values": ["x"],
+            "item_prefix": "e",
+        },
     ]
     records = _collect(core, "http://x", checks, query=fake_query)
     assert [r["observed"] for r in records if "scope" in r] == [1, 0]
@@ -353,7 +447,7 @@ def test_cut_off_responses_are_query_errors(core, path: str, message: str) -> No
     checks = [{"bucket": "b", "measurement": "power"}, {"bucket": "b", "measurement": "energy"}]
     with MockInfluxDB(TOKEN, "demo", DATA) as mock:
         records = _collect(core, f"{mock.url}/{path}", checks)
-    assert [r["item"] for r in records] == ["b power", "b energy"]
+    assert [r.get("item") for r in records] == ["b power", None, "b energy", None]
     assert all(r["error_kind"] == "query" and message in r["error"] for r in records)
 
 

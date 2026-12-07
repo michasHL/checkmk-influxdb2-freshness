@@ -159,7 +159,8 @@ def _form_special_agent_influxdb2_freshness() -> Dictionary:
                                         "Text in front of the tag value or measurement in the "
                                         "service name. Defaults to the bucket name. Set it when "
                                         "two checks on the same bucket would otherwise create "
-                                        "the same service name."
+                                        "the same service name. Each check with a tag key "
+                                        "needs its own prefix."
                                     ),
                                 ),
                                 required=False,

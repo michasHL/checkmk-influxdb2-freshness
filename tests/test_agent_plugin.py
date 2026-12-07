@@ -196,16 +196,19 @@ def test_cli_profile_token_needs_the_exact_loopback_name(tmp_path, plugin) -> No
     assert (call["url"], call["token"]) == ("http://127.0.0.1:8086", "cli-token")
 
 
-def test_origin_keeps_zone_case_and_port_zero(plugin) -> None:
-    assert plugin._origin("http://[fe80::1%lanA]:8086") != plugin._origin(
+def test_server_keeps_zone_case_port_zero_and_base_path(plugin) -> None:
+    assert plugin._server("http://[fe80::1%lanA]:8086") != plugin._server(
         "http://[fe80::1%lana]:8086"
     )
-    assert plugin._origin("http://[fe80::1%lanA]:8086") == ("http", "fe80::1%lanA", 8086)
-    assert plugin._origin("http://x:0") != plugin._origin("http://x")
-    assert plugin._origin("HTTP://X") == ("http", "x", 80)
-    assert plugin._origin("https://influx%2Eexample") == plugin._origin(
+    assert plugin._server("http://[fe80::1%lanA]:8086") == ("http", "fe80::1%lanA", 8086, "")
+    assert plugin._server("http://x:0") != plugin._server("http://x")
+    assert plugin._server("HTTP://X") == ("http", "x", 80, "")
+    assert plugin._server("https://influx%2Eexample") == plugin._server(
         "https://influx%2Eexample:443"
     )
+    assert plugin._server("https://gw/tenant-a") != plugin._server("https://gw/tenant-b")
+    assert plugin._server("https://gw/tenant-a/") == plugin._server("https://gw/tenant-a")
+    assert plugin._server("https://gw/") == plugin._server("https://gw")
 
 
 def test_fifo_config_is_refused_without_hanging(tmp_path) -> None:

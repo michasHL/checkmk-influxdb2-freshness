@@ -43,7 +43,7 @@ Service states:
 | InfluxDB cannot be reached, returns an HTTP error, or the bucket does not exist | CRIT, with the error from InfluxDB |
 | Configuration error for this service, for example a missing token, an invalid lookback or two checks that create the same service name | UNKNOWN |
 
-The collector service shows problems that no freshness service exists for yet, for example a failed tag query on a new host or an invalid check in the configuration. A query error is CRIT, a configuration error is UNKNOWN, and a tag-based check whose query returned no tag values within the lookback window is WARN, even if other checks on the same bucket have data. A problem with one check does not change the state of the healthy freshness services.
+The collector service shows problems that no freshness service exists for yet, for example a failed query on a new host or an invalid check in the configuration. A query error is CRIT, a configuration error is UNKNOWN, and a tag-based check whose query returned no tag values within the lookback window is WARN, even if other checks on the same bucket have data. A problem with one check does not change the state of the healthy freshness services.
 
 ## Installation
 
@@ -138,11 +138,11 @@ Each check has these fields. They are the same in the special agent rule and in 
 
 | Field | Required | Meaning |
 | :--- | :--- | :--- |
-| `bucket` | yes | Bucket name |
-| `measurement` | yes | Measurement name |
+| `bucket` | yes | Bucket name, used exactly as written |
+| `measurement` | yes | Measurement name, used exactly as written |
 | `tag_key` | no | Tag key. Creates one service per tag value. Without it there is one service for the whole measurement. |
 | `expected_values` | no | Tag values that must have data. They get a service even before the first point arrives. Needs `tag_key`. |
-| `item_prefix` | no | First part of the service name. Defaults to the bucket name. Set it when two checks on the same bucket would create the same service name, for example two measurements with the same tag values. |
+| `item_prefix` | no | First part of the service name. Defaults to the bucket name. Set it when two checks on the same bucket would create the same service name. Each check with a `tag_key` needs its own prefix: no other tag check may use the same prefix, or the prefix followed by a space and more text. |
 
 The check runs this Flux query. You can paste it into the InfluxDB Data Explorer to see what the plugin sees ([`examples/flux/latest-per-tag.flux`](examples/flux/latest-per-tag.flux)):
 
@@ -187,7 +187,8 @@ A line with `scope` marks a tag-based check that ran. It lets the check report a
 | `Item is produced more than once` | Two checks create the same service name: set `item_prefix` on one of them. Or tag values differ only in leading or trailing spaces: clean up the data. |
 | `... is world-readable; run chmod 600 on it` | The agent plugin found a token in a file every local user can read. |
 | `... is writable by group or others` or `must be owned by root` | Another account could change the file and send the token elsewhere. Run `chown root:root` and `chmod 600` on it. |
-| `The influx CLI profile token belongs to another server than 'url'` | The configured `url` differs from the CLI profile URL in scheme, host or port. Remove `url` to use the profile's server, or set `token_file`. |
+| `The influx CLI profile token belongs to another server or path than 'url'` | The configured `url` differs from the CLI profile URL in scheme, host, port or base path. Remove `url` to use the profile's server, or set `token_file`. |
+| `Tag check N item_prefix '...' overlaps tag check(s) M` | Two tag-based checks share an item prefix, so a tag value could move from one to the other unnoticed. Give each tag check its own `item_prefix`. |
 | `InfluxDB API token contains whitespace or control characters` | The token was pasted with a line break or a space. Store it again without them. |
 | Services missing after discovery | Look at the `InfluxDB Freshness Collector` service, or at the raw section with `cmk -d <host> \| grep -A20 influxdb2_freshness`. A line with `"scope":""` and an `error` is a problem with the whole configuration. |
 | Rule set not shown after `mkp enable` | Run `omd reload apache` as the site user. |

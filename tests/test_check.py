@@ -77,7 +77,9 @@ def test_records_from_agent_plugin_1_0_0_stay_compatible() -> None:
 
 
 def test_vanished_tag_value_is_crit_via_scope() -> None:
-    section = _section({"scope": "b", "lookback": "-3d"}, _series("b a", last_timestamp=NOW))
+    section = _section(
+        {"scope": "b", "tag_key": "site", "lookback": "-3d"}, _series("b a", last_timestamp=NOW)
+    )
     results = _run("b gone", section)
     assert _states(results) == [State.CRIT]
     assert "-3d" in results[0].summary
@@ -86,10 +88,34 @@ def test_vanished_tag_value_is_crit_via_scope() -> None:
 
 
 def test_scope_error_applies_to_discovered_items() -> None:
-    section = _section({"scope": "b", "error": "HTTP 401", "error_kind": "query"})
+    section = _section(
+        {"scope": "b", "tag_key": "site", "error": "HTTP 401", "error_kind": "query"}
+    )
     assert _states(_run("b a", section)) == [State.CRIT]
     section = _section({"scope": "", "error": "No API token", "error_kind": "config"})
     assert _states(_run("anything", section)) == [State.UNKNOWN]
+
+
+def test_global_error_does_not_hide_a_vanished_tag_value() -> None:
+    section = _section(
+        {"scope": "", "error": "Invalid check b/x", "error_kind": "config"},
+        {"scope": "b", "tag_key": "site", "lookback": "-3d", "observed": 1},
+    )
+    results = _run("b gone", section)
+    assert _states(results) == [State.CRIT]
+    assert "No data" in results[0].summary
+    # Without a tag check for the prefix, the global error still applies.
+    assert _states(_run("c gone", section)) == [State.UNKNOWN]
+
+
+def test_failed_measurement_check_reaches_only_the_collector() -> None:
+    section = _section(
+        {"scope": "b", "measurement": "power", "tag_key": "", "error": "HTTP 401"},
+    )
+    assert _run("b other", section) == []
+    results = _collector(section)
+    assert _states(results) == [State.CRIT, State.OK]
+    assert results[0].summary == "b power: HTTP 401"
 
 
 def _collector(section) -> list:

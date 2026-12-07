@@ -324,7 +324,8 @@ def normalize_check(raw: object) -> dict[str, Any]:
             raise ConfigError(f"Check field {key!r} must be a non-empty string")
         if any(ord(c) < 32 for c in value):
             raise ConfigError(f"Check field {key!r} contains control characters")
-        return value.strip()
+        # Kept as written: InfluxDB names may contain spaces.
+        return value
 
     expected = raw.get("expected_values") or []
     if not isinstance(expected, list) or not all(
@@ -339,8 +340,8 @@ def normalize_check(raw: object) -> dict[str, Any]:
         "bucket": bucket,
         "measurement": text("measurement", True),
         "tag_key": tag_key,
-        "expected_values": list(dict.fromkeys(v.strip() for v in expected)),
-        "item_prefix": text("item_prefix", False) or bucket,
+        "expected_values": list(dict.fromkeys(expected)),
+        "item_prefix": text("item_prefix", False).strip() or bucket.strip(),
     }
 
 
@@ -359,6 +360,11 @@ def scope_error(scope: str, error: str, kind: str = "config") -> dict[str, Any]:
     return {"scope": scope, "error": shorten(error), "error_kind": kind}
 
 
+def _prefixes_overlap(a: str, b: str) -> bool:
+    """True if a tag value under one prefix can produce an item of the other."""
+    return a == b or a.startswith(f"{b} ") or b.startswith(f"{a} ")
+
+
 def collect(
     *,
     url: str,
@@ -372,7 +378,11 @@ def collect(
     query: Callable[..., list[dict[str, str]]] = query_flux,
 ) -> list[dict[str, Any]]:
     """Run all checks; every problem ends up as an error record, never as silence."""
-    now = time.time() if now is None else now
+
+    def stamp() -> float:
+        # Taken after each query, so a slow run never makes data look younger.
+        return time.time() if now is None else now
+
     records: list[dict[str, Any]] = []
     # item -> {(check origin, raw tag value): label}. Keyed by the raw value, so tag
     # values that differ only in spaces collide even within one check.
@@ -387,11 +397,23 @@ def collect(
     if not checks:
         return [scope_error("", "No checks configured")]
 
+    normalized: list[tuple[int, object, dict[str, Any] | None, str]] = []
     for number, raw in enumerate(checks, 1):
         try:
-            chk = normalize_check(raw)
+            normalized.append((number, raw, normalize_check(raw), ""))
         except ConfigError as exc:
-            records.append(scope_error("", f"Invalid check {describe_check(raw)}: {exc}"))
+            normalized.append((number, raw, None, str(exc)))
+    # A tag value can move between tag checks from one run to the next. With
+    # overlapping prefixes its service would silently follow it, so refuse them.
+    tag_prefixes = {n: c["item_prefix"] for n, _, c, _ in normalized if c and c["tag_key"]}
+    overlaps = {
+        n: [m for m, q in tag_prefixes.items() if m != n and _prefixes_overlap(p, q)]
+        for n, p in tag_prefixes.items()
+    }
+
+    for number, raw, chk, problem in normalized:
+        if chk is None:
+            records.append(scope_error("", f"Invalid check {describe_check(raw)}: {problem}"))
             continue
 
         prefix, measurement, tag_key = chk["item_prefix"], chk["measurement"], chk["tag_key"]
@@ -404,9 +426,23 @@ def collect(
             "bucket": chk["bucket"],
             "measurement": measurement,
             "tag_key": tag_key,
-            "now": now,
+            "now": stamp(),
             "lookback": lookback,
         }
+        if overlaps.get(number):
+            others = ", ".join(str(m) for m in overlaps[number])
+            records.append(
+                {
+                    **base,
+                    "scope": prefix,
+                    "error": shorten(
+                        f"Tag check {number} item_prefix {prefix!r} overlaps tag check(s) "
+                        f"{others}; give each tag check its own item_prefix"
+                    ),
+                    "error_kind": "config",
+                }
+            )
+            continue
         try:
             rows = query(
                 url,
@@ -422,9 +458,11 @@ def collect(
             for value in targets:
                 record = {**base, "item": make_item(prefix, value), "tag_value": value}
                 emit({**record, "error": str(exc), "error_kind": kind}, origin)
-            if tag_key:
-                records.append({**base, "scope": prefix, "error": str(exc), "error_kind": kind})
+            # Also for measurement checks: the collector service reports the failure
+            # while a new check has no discovered service yet.
+            records.append({**base, "scope": prefix, "error": str(exc), "error_kind": kind})
             continue
+        base["now"] = stamp()
 
         seen: dict[str, tuple[str, float | None]] = {}
         for row in rows:
@@ -449,11 +487,12 @@ def collect(
                 **base,
                 "item": make_item(prefix, value),
                 "tag_value": value,
-                "last_time_iso": ts_str or None,
+                "last_time_iso": ts_str if ts is not None else None,
                 "last_timestamp": ts,
             }
             if ts_str and ts is None:
-                record["error"] = f"Cannot parse InfluxDB timestamp {shorten(ts_str, 60)!r}"
+                shown = shorten(redact(ts_str, token), 60)
+                record["error"] = f"Cannot parse InfluxDB timestamp {shown!r}"
                 record["error_kind"] = "query"
             emit(record, origin)
 

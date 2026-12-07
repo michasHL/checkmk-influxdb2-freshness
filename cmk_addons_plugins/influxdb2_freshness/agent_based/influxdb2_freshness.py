@@ -40,13 +40,19 @@ class Series:
 
 @dataclass(frozen=True)
 class Scope:
-    """Result of one tag-based check, or a global problem if prefix is empty."""
+    """Result of one check, or a global problem if prefix is empty.
+
+    Only tag checks (tag_key set) speak for items that vanished; a failed
+    measurement check only reaches the collector service.
+    """
 
     prefix: str
     lookback: str
     error: str | None = None
     error_kind: str = "config"
     observed: int | None = None
+    measurement: str = ""
+    tag_key: str = ""
 
 
 @dataclass
@@ -86,7 +92,13 @@ def parse_influxdb2_freshness(string_table: StringTable) -> Section:
             observed = _number(obj.get("observed"))
             section.scopes.append(
                 Scope(
-                    obj["scope"], lookback, error, kind, None if observed is None else int(observed)
+                    prefix=obj["scope"],
+                    lookback=lookback,
+                    error=error,
+                    error_kind=kind,
+                    observed=None if observed is None else int(observed),
+                    measurement=_text(obj.get("measurement")) or "",
+                    tag_key=_text(obj.get("tag_key")) or "",
                 )
             )
             continue
@@ -121,7 +133,11 @@ def _error_result(error: str, kind: str) -> Result:
 
 
 def _check_missing(item: str, section: Section) -> CheckResult:
-    matching = [s for s in section.scopes if not s.prefix or item.startswith(f"{s.prefix} ")]
+    # A global error (an invalid check, a broken config) only counts when no tag
+    # check claims the item: that check knows whether its tag value vanished.
+    matching = [
+        s for s in section.scopes if s.prefix and s.tag_key and item.startswith(f"{s.prefix} ")
+    ] or [s for s in section.scopes if not s.prefix]
     errors = [s for s in matching if s.error]
     if errors:
         for scope in errors:
@@ -183,7 +199,8 @@ def check_influxdb2_freshness_collector(section: Section) -> CheckResult:
     """
     for scope in section.scopes:
         if scope.error:
-            where = f"{scope.prefix}: " if scope.prefix else ""
+            where = scope.prefix if scope.tag_key else f"{scope.prefix} {scope.measurement}"
+            where = f"{where.strip()}: " if where.strip() else ""
             yield _error_result(f"{where}{scope.error}", scope.error_kind)
         elif scope.observed == 0:
             yield Result(
