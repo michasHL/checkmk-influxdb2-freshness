@@ -49,7 +49,7 @@ The collector service shows problems that no freshness service exists for yet, f
 
 ### 1. Install the MKP
 
-Download `influxdb2_freshness-<version>.mkp` from the [releases page](https://github.com/michasHL/checkmk-influxdb2-freshness/releases) and check it against `SHA256SUMS`.
+Download `influxdb2_freshness-<version>.mkp` from the [releases page](https://github.com/michasHL/checkmk-influxdb2-freshness/releases) and check it against `SHA256SUMS`, or get it from [Checkmk Exchange](https://exchange.checkmk.com/).
 
 As the site user (`omd su <site>`):
 
