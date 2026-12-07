@@ -229,7 +229,27 @@ def test_collision_between_tag_keys_of_one_measurement(core) -> None:
     records = _collect(core, "http://x", checks, query=fake_query)
     west = [r for r in records if r.get("item") == "b west"]
     assert len(west) == 2
-    assert all("check 1 (b/m by site), check 2 (b/m by region)" in r["error"] for r in west)
+    expected = "check 1 (b/m by site = 'west'), check 2 (b/m by region = 'west')"
+    assert all(expected in r["error"] for r in west)
+
+
+def test_tag_values_that_differ_only_in_spaces_collide_within_one_check(core) -> None:
+    def fake_query(*_args, **_kw):
+        return [
+            {"site": "west", "_time": "2020-01-01T00:00:00Z"},
+            {"site": "west ", "_time": "2026-01-01T00:00:00Z"},
+        ]
+
+    checks = [{"bucket": "b", "measurement": "m", "tag_key": "site"}]
+    west = [r for r in _collect(core, "http://x", checks, query=fake_query) if "item" in r]
+    assert [r["item"] for r in west] == ["b west", "b west"]
+    assert all("produced more than once" in r["error"] for r in west)
+
+
+@pytest.mark.parametrize("secret", ["*", "**", "***", "a*", "ab"])
+def test_redact_leaves_no_trace_of_any_token(core, secret: str) -> None:
+    text = f"Token {secret} and a{secret}b *** aabb"
+    assert secret not in core.redact(text, secret)
 
 
 @pytest.mark.parametrize("token", [TOKEN, "abc"])
@@ -258,7 +278,7 @@ def test_items_that_differ_only_in_trailing_space_collide(core) -> None:
     records = _collect(core, "http://x", checks, query=fake_query)
     west = [r for r in records if "item" in r]
     assert [r["item"] for r in west] == ["b west", "b west"]
-    assert all("more than one check" in r["error"] for r in west)
+    assert all("produced more than once" in r["error"] for r in west)
 
 
 def test_scope_records_count_observed_tag_values(core) -> None:
@@ -280,6 +300,8 @@ def test_scope_records_count_observed_tag_values(core) -> None:
         ("http://x:99999", "cannot parse it"),
         ("http://user:secretpw@x", "must not contain credentials"),
         ("ftp://user:secretpw@x", "must not contain credentials"),
+        ("https:/user:secretpw@x", "must start with http"),
+        ("ftp://x/?token=secretpw", "must start with http"),
     ],
 )
 def test_bad_urls_are_config_errors_without_echoing_credentials(core, url, message) -> None:

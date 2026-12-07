@@ -124,6 +124,17 @@ def test_collector_reports_failures_without_any_series() -> None:
     assert results[2].summary == "2 series, 1 with errors (see their services)"
 
 
+def test_collector_falls_back_to_item_names_for_older_agents() -> None:
+    section = _section(
+        {"scope": "e", "lookback": "-7d"},
+        {"scope": "f", "lookback": "-7d"},
+        _series("f x", last_timestamp=NOW),
+    )
+    results = _collector(section)
+    assert _states(results) == [State.WARN, State.OK]
+    assert results[0].summary == "e: no tag values within lookback window (-7d)"
+
+
 def test_parser_is_robust_against_garbage() -> None:
     section = check.parse_influxdb2_freshness(
         [

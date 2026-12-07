@@ -183,7 +183,7 @@ A line with `scope` marks a tag-based check that ran. It lets the check report a
 | `HTTP 3xx redirect` | The agent does not follow redirects, because it would send the token to the new location. Set the final URL, usually `https://`. |
 | `certificate verify failed` | Set `ca_bundle` (agent plugin) or use a trusted certificate. For a lab setup you can turn off certificate checks. |
 | `Cannot read API token from password store` | The password was deleted or renamed in Setup. Edit the rule and pick the password again. |
-| `Item is produced by more than one check` | Two checks create the same service name, also when tag values differ only in leading or trailing spaces. Set `item_prefix` on one of them. |
+| `Item is produced more than once` | Two checks create the same service name: set `item_prefix` on one of them. Or tag values differ only in leading or trailing spaces: clean up the data. |
 | `... is world-readable; run chmod 600 on it` | The agent plugin found a token in a file every local user can read. |
 | `... is writable by group or others` or `must be owned by root` | Another account could change the file and send the token elsewhere. Run `chown root:root` and `chmod 600` on it. |
 | `The influx CLI profile token belongs to another server than 'url'` | The configured `url` differs from the CLI profile URL in scheme, host or port. Remove `url` to use the profile's server, or set `token_file`. |

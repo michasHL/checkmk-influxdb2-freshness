@@ -34,12 +34,12 @@ First public release. The package was used privately as version 1.0.0 before and
 - Neither collector follows HTTP redirects, so the token is only sent to the configured URL.
 - The agent plugin refuses a token in a file that every local user can read.
 - The agent plugin refuses a config file, token file or CLI profile that is not owned by root or that group or others can write.
-- The agent plugin sends a CLI profile token only to the server of that profile. Scheme, host and port must match exactly; `localhost` and `127.0.0.1` count as different servers.
+- The agent plugin sends a CLI profile token only to the server of that profile. Scheme, host and port must match exactly; `localhost` and `127.0.0.1` count as different servers, and IPv6 zone names keep their case.
 - The special agent rule passes the lookback as `--lookback=-7d`. As two arguments, argparse read `-7d` as an option and the agent failed.
 - The special agent puts IPv6 host addresses in brackets in the URL.
 - A token with whitespace or control characters is a configuration error. Error messages from InfluxDB or a proxy, including the HTTP reason phrase, have the token replaced by `***` before they are shortened.
-- A URL that cannot be parsed, for example with a bad port, is a configuration error. Error messages never repeat credentials from a URL.
-- Tag values that differ only in leading or trailing spaces produce one service name, so they are reported as a collision instead of overwriting each other.
+- A URL that cannot be parsed, for example with a bad port, is a configuration error. URL errors never repeat the URL, so a mistyped URL cannot leak credentials into agent output.
+- Tag values that differ only in leading or trailing spaces produce one service name, so they are reported as a collision instead of overwriting each other, also within one check.
 - The collector service warns about a tag-based check whose query found nothing, also when other checks on the same bucket have data.
 - The agent plugin refuses a FIFO or device as config or token file without blocking on it.
 - A response that ends early is a query error for that check. Before, it aborted the whole collector run.

@@ -86,7 +86,8 @@ def validate_url(value: object) -> str:
         # Checked first, so no error message ever repeats the credentials.
         raise ConfigError("InfluxDB URL must not contain credentials")
     if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
-        raise ConfigError(f"Invalid InfluxDB URL {url!r}: must start with http:// or https://")
+        # Without the URL: a mistyped one can hold credentials outside the netloc.
+        raise ConfigError("Invalid InfluxDB URL: must start with http:// or https://")
     return url
 
 
@@ -101,7 +102,14 @@ def validate_token(value: object) -> str:
 
 def redact(text: str, secret: str) -> str:
     """Remove the token from diagnostics before they reach the agent output."""
-    return text.replace(secret, "***") if secret else text
+    if not secret:
+        return text
+    # A token that is part of the marker would survive; drop it instead. Replacing
+    # until none is left also catches occurrences that a replacement creates.
+    marker = "" if secret in "***" else "***"
+    while secret in text:
+        text = text.replace(secret, marker)
+    return text
 
 
 def validate_timeout(value: object) -> float:
@@ -350,12 +358,14 @@ def collect(
     """Run all checks; every problem ends up as an error record, never as silence."""
     now = time.time() if now is None else now
     records: list[dict[str, Any]] = []
-    producers: dict[str, list[str]] = {}
+    # item -> {(check origin, raw tag value): label}. Keyed by the raw value, so tag
+    # values that differ only in spaces collide even within one check.
+    producers: dict[str, dict[tuple[str, str], str]] = {}
 
     def emit(record: dict[str, Any], origin: str) -> None:
-        origins = producers.setdefault(record["item"], [])
-        if origin not in origins:
-            origins.append(origin)
+        value = record["tag_value"]
+        label = f"{origin[:-1]} = {value[:60]!r})" if record["tag_key"] else origin
+        producers.setdefault(record["item"], {}).setdefault((origin, value), label)
         records.append(record)
 
     if not checks:
@@ -433,11 +443,12 @@ def collect(
 
     # Mark every record of a shared item, so no emission order can hide one.
     for record in records:
-        origins = producers.get(record.get("item", ""), [])
+        origins = producers.get(record.get("item", ""), {})
         if len(origins) > 1:
+            labels = ", ".join(dict.fromkeys(origins.values()))
             record["error"] = (
-                f"Item is produced by more than one check ({', '.join(origins)}); "
-                "set a distinct item_prefix"
+                f"Item is produced more than once ({labels}); "
+                "set a distinct item_prefix, or fix tag values that differ only in spaces"
             )
             record["error_kind"] = "config"
     return records
